@@ -45,7 +45,7 @@ Without Go, Docker tests and builds both binaries (Linux inside the container, o
 docker build --output type=local,dest=./bin .
 ```
 
-The result is `bin/chaos.exe` and `bin/chaos`. The first build needs `golang:1.24-bookworm`; the CLI itself does not need Docker. Build the binary for each platform separately; there are no Go module dependencies to download.
+The result is `bin/chaos.exe` and `bin/chaos`. The first build pulls the Go build image declared in the `Dockerfile`; the CLI itself does not need Docker. Build the binary for each platform separately; there are no Go module dependencies to download.
 
 On Windows the runner starts OpenCode without a console window (`CREATE_NO_WINDOW`) and redirects its output to the round logs. Point `--opencode` at the real `opencode.exe`, not the npm `opencode.cmd` shim; with the npm install it is `$env:APPDATA\npm\node_modules\@opencode\cli\bin\opencode.exe`.
 
