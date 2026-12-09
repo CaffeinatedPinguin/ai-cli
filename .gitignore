@@ -1,6 +1,8 @@
 /bin/
 /chaos
 /chaos.exe
+/ai-cli
+/ai-cli.exe
 /probe-state/
 /detach-probe/
 /parallel-probe/

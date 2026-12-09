@@ -1,0 +1,73 @@
+name: build
+
+# Builds the Windows and Linux binaries on every pull request and on main, and
+# attaches them to a GitHub release for a v* tag. No code signing: the assets are
+# the raw binaries plus plain sha256 checksums.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  binaries:
+    name: binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false   # no Go module dependencies; avoids a poisoned cache in a publishing workflow
+
+      - name: vet / test / build
+        run: bash scripts/ci.sh
+
+      - name: build Windows and Linux binaries
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/chaos.exe .
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-s -w' -o dist/chaos .
+
+      - name: smoke test the Linux binary
+        run: |
+          if ./dist/chaos; then
+            echo "::error::chaos exited 0 without arguments"
+            exit 1
+          fi
+
+      - name: checksums
+        run: |
+          cd dist
+          sha256sum chaos.exe chaos > sha256sums.txt
+          cat sha256sums.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-binaries
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: binaries
+    permissions: {}
+    uses: CaffeinatedPinguin/templates/.github/workflows/release.yml@ac4b5ac1718fe1b04514856d5bc47e2bb38d2691
+    with:
+      assets-artifact: chaos-binaries
+      assets-glob: "chaos.exe chaos sha256sums.txt"
