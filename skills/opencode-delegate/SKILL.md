@@ -48,8 +48,8 @@ od nowa, więc koszt tury rośnie z jego rozmiarem.
 
 ## Środowisko
 
-Użyj konfiguracji z [README repozytorium](../../README.md#rundy-ze-skilla-orkiestratora).
-Jeśli klient ładuje kopię skilla, otwórz README z checkoutu wskazanego przez katalog nadrzędny `CHAOS_TOOLS`.
+Użyj konfiguracji z [docs/rounds.md](../../docs/rounds.md#setup).
+Jeśli klient ładuje kopię skilla, otwórz `docs/rounds.md` z checkoutu wskazanego przez katalog nadrzędny `CHAOS_TOOLS`.
 `CHAOS_TOOLS` wskazuje katalog `orchestration/` w checkoutcie, a `ORCH_DATA` katalog z danymi poza checkoutem.
 W Bash ustaw `TOOLS="$CHAOS_TOOLS"; S="$TOOLS/scripts"; ORCH="$ORCH_DATA"; RUNS="$ORCH/runs"`.
 CLI tworzy worktree zadania w `$ROOT/_wt/<repo>-<task_id>`, obok repozytoriów roboczych.
