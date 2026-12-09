@@ -5,7 +5,7 @@
 [![ci](https://github.com/CaffeinatedPinguin/ai-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaffeinatedPinguin/ai-cli/actions/workflows/ci.yml)
 [![license](https://img.shields.io/github/license/CaffeinatedPinguin/ai-cli)](LICENSE)
 
-**Status:** working prototype, maintained by one person, best effort. There are no releases yet; build from source. See [Support](#support).
+**Status:** working prototype, maintained by one person, best effort. Each release ships `chaos.exe` and `chaos` with `sha256sums.txt`; see [Installation](#installation).
 
 `chaos` starts one OpenCode worker per round, detached from the terminal, with its own state directory, timeout and cancellation. The `round` commands run parallel worker rounds and explorer questions in separate Git worktrees. This checkout also includes the [delegation skill](skills/opencode-delegate/SKILL.md) and its editable scripts for acceptance gates, recording verdicts and integration. See the [orchestration setup](docs/rounds.md#setup).
 
@@ -27,7 +27,9 @@
 
 ## Installation
 
-Windows:
+Download `chaos.exe` or `chaos` from the [latest release](https://github.com/CaffeinatedPinguin/ai-cli/releases/latest) and check it against `sha256sums.txt`. The binaries are unsigned, so compare the checksum before running them.
+
+Or build from source. Windows:
 
 ```powershell
 go build -o chaos.exe .

@@ -68,7 +68,7 @@ jobs:
     needs: binaries
     permissions:
       contents: write   # the shared release workflow publishes the release
-    uses: CaffeinatedPinguin/templates/.github/workflows/release.yml@ac4b5ac1718fe1b04514856d5bc47e2bb38d2691
+    uses: CaffeinatedPinguin/templates/.github/workflows/release.yml@4b84d5eac81db42f462d0d63fd4201fccf178d93
     with:
       assets-artifact: chaos-binaries
       assets-glob: "chaos.exe chaos sha256sums.txt"
