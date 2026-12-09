@@ -48,12 +48,33 @@ lokalizacja przy instalacji npm: `$env:APPDATA\npm\node_modules\@opencode\cli\bi
 
 ## Rundy ze skilla orkiestratora
 
-`chaos round launch`, `round explore`, `round status`, `round wait-any` i `round kill-round` operują na istniejącym
-`ORCH_DATA` i specyfikacjach projektu. `launch` przygotowuje worktree przez Git, a `wait-any`
-czeka lokalnie i finalizuje jeden wynik. `round explore --question <qid>` zapisuje odpowiedź
-z osobnego odłączonego worktree, bez commitu. `round kill-round --question <qid>` zatrzymuje
-konkretne pytanie. Ustaw `CHAOS_TOOLS` na `ai/orchestration`; opis przepływu
-jest w jego README. Flagi `--data`, `--tools` i `--state` pozwalają jawnie podać ścieżki.
+Użyj [skilla opencode-delegate](skills/opencode-delegate/SKILL.md) z tego checkoutu. Jeżeli
+instalujesz sam folder skilla w katalogu klienta, zachowaj checkout jako źródło jego skryptów,
+szablonów i profili. Skrypty są w `orchestration/scripts/`, a profile w `agents/opencode/`.
+Do uruchomienia workflow potrzebujesz aktualnej binarki Chaos, Gita, OpenCode i Bash z GNU
+coreutils (w tym `timeout` i `sha256sum`). Na Windowsie użyj Git Bash do skryptów, dodaj jego
+narzędzia do `PATH` workera i skonfiguruj `OPENCODE_BIN` na plik `opencode.exe`.
+
+1. Ustaw `CHAOS_TOOLS` na bezwzględną ścieżkę do `orchestration/` w tym checkoutcie oraz
+   `ORCH_DATA` na oddzielny katalog danych.
+2. W `$ORCH_DATA/specs/<projekt>/common/project.env` ustaw `ROOT` na bezwzględną ścieżkę
+   katalogu z repozytoriami. `--repo demo` oznacza `$ROOT/demo`. Na Windowsie używaj ścieżek
+   z ukośnikami, np. `ROOT="C:/work/checkouts"`. Domyślną gałąź `main` zmienisz przez `BASE_REF`.
+3. Przygotuj `specs/<projekt>/<task>.v1.md` oraz `specs/<projekt>/common/test-<repo>.sh`
+   w katalogu danych. Użyj [szablonu specyfikacji](orchestration/templates/spec.md)
+   i [szablonu bramki](orchestration/templates/gate.sh). Pytania dla explorera umieszczaj
+   w `specs/<projekt>/q/<qid>.md`.
+
+```bash
+chaos round launch --project demo --repo app --task first --round 1
+chaos round wait-any --project demo --timeout 40m
+bash "$CHAOS_TOOLS/scripts/filter.sh" demo first app
+```
+
+`wait-any` czeka lokalnie i finalizuje jeden wynik. `round explore` pracuje w odłączonym
+worktree, a `round kill-round` zatrzymuje wybraną rundę zadania lub pytanie.
+Skrypty bramek, filtra, zapisu werdyktu i integracji są edytowalne bez przebudowy CLI.
+Dane projektu, w tym konfigurację, specyfikacje i logi rund, trzymaj w `ORCH_DATA`.
 
 ## Pierwsza runda na hoście wykonującym
 
