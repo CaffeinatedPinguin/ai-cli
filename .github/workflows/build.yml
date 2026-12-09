@@ -66,7 +66,8 @@ jobs:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: binaries
-    permissions: {}
+    permissions:
+      contents: write   # the shared release workflow publishes the release
     uses: CaffeinatedPinguin/templates/.github/workflows/release.yml@ac4b5ac1718fe1b04514856d5bc47e2bb38d2691
     with:
       assets-artifact: chaos-binaries
