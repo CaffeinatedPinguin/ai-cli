@@ -1,80 +1,73 @@
-# Chaos CLI — rundy OpenCode
+# ai-cli
 
-Natywny rdzeń CLI uruchamiający niezależne rundy OpenCode na Windowsie i Linuksie.
-Obsługuje uruchamianie, sprawdzanie stanu, oczekiwanie na pierwszy wynik, limity czasu,
-anulowanie konkretnej rundy i kontynuację sesji. Polecenia skilla orkiestratora obsługują
-równoległe rundy w osobnych worktree oraz pytania eksploracyjne.
+> Chaos CLI: a Go command-line runner for independent OpenCode rounds on Windows and Linux, with launch, status, wait, cancel and session continuation.
 
-Mechanizmy weryfikacji, review i integracji pozostają w istniejącym przepływie orkiestratora.
-Profile SSH nie są zaimplementowane. Uruchomienie na zdalnym hoście korzysta z OpenSSH.
+[![ci](https://github.com/CaffeinatedPinguin/ai-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CaffeinatedPinguin/ai-cli/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/CaffeinatedPinguin/ai-cli)](LICENSE)
 
-Wymagania obejmują Go 1.22 lub nowsze do kompilacji, skonfigurowane OpenCode do uruchamiania
-workerów oraz Git do obsługi worktree. Prototyp korzysta ze wspólnej konfiguracji i bazy OpenCode.
+**Status:** working prototype, maintained by one person, best effort. There are no releases yet; build from source. See [Support](#support).
 
-## Układ kodu
+`chaos` starts one OpenCode worker per round, detached from the terminal, with its own state directory, timeout and cancellation. The `round` commands implement the orchestration skill: parallel rounds in separate Git worktrees and explorer questions. Verification, review and integration stay in the existing orchestrator flow.
 
-- Katalog główny zawiera CLI, stan jobów i obsługę rund (`round_*.go`). Testy leżą obok kodu.
-- `internal/platform` zawiera obsługę procesów i błędów plików specyficzną dla Windowsa i Linuksa.
+## Features
 
-## Kompilacja lokalna
+- `start` runs one OpenCode round in a directory with its own state; output is JSON or a bare job ID.
+- `status`, `wait` and `wait-any` read local state only; no server and no background daemon.
+- `kill` cancels one round through its runner and waits for confirmation (`cancelled`, exit code 130).
+- `--session` continues an OpenCode session; `--key` makes a repeated start idempotent.
+- `round launch|explore|status|wait-any|kill-round` work on an existing orchestrator data directory and prepare Git worktrees.
+- Windows (no console window, `taskkill /t /f`) and Linux (process-group signal) with no third-party Go dependencies.
 
-Na Windowsie:
+## Requirements
+
+- Go 1.22 or newer to build.
+- A working OpenCode installation and model.
+- Git, for the `round` commands (worktrees).
+- Docker only if you want both binaries without a local Go toolchain.
+
+## Installation
+
+Windows:
 
 ```powershell
 go build -o chaos.exe .
 ```
 
-Na Linuksie:
+Linux:
 
 ```sh
 go build -o chaos .
 ```
 
-Jeśli masz działający Docker, ale nie masz Go, możesz zbudować obie binarki bez instalowania
-Go lokalnie (Docker jest użyty tylko do kompilacji):
+Without Go, Docker tests and builds both binaries (Linux inside the container, output for Windows amd64 and Linux amd64):
 
-```text
+```sh
 docker build --output type=local,dest=./bin .
 ```
 
-Build najpierw uruchamia testy Go na Linuksie. Powinny powstać `bin/chaos.exe` i `bin/chaos`.
-Pierwszy build wymaga dostępu do obrazu
-`golang:1.24-bookworm`. Samo CLI ani uruchamianie workerów nie wymaga Dockera.
+The result is `bin/chaos.exe` and `bin/chaos`. The first build needs `golang:1.24-bookworm`; the CLI itself does not need Docker. Build the binary for each platform separately; there are no Go module dependencies to download.
 
-Nie wymaga pobierania zależności Go. Odpowiednią binarkę trzeba zbudować na każdą platformę.
-Na Windowsie runner uruchamia OpenCode bez okna konsoli (`CREATE_NO_WINDOW`), z wyjściem
-przekierowanym do logów rundy. Wskaż rzeczywisty `opencode.exe`, nie npm-owy plik `opencode.cmd`. Przykładowa
-lokalizacja przy instalacji npm: `$env:APPDATA\npm\node_modules\@opencode\cli\bin\opencode.exe`.
+On Windows the runner starts OpenCode without a console window (`CREATE_NO_WINDOW`) and redirects its output to the round logs. Point `--opencode` at the real `opencode.exe`, not the npm `opencode.cmd` shim; with the npm install it is `$env:APPDATA\npm\node_modules\@opencode\cli\bin\opencode.exe`.
 
-## Rundy ze skilla orkiestratora
+## Quick start
 
-`chaos round launch`, `round explore`, `round status`, `round wait-any` i `round kill-round` operują na istniejącym
-`ORCH_DATA` i specyfikacjach projektu. `launch` przygotowuje worktree przez Git, a `wait-any`
-czeka lokalnie i finalizuje jeden wynik. `round explore --question <qid>` zapisuje odpowiedź
-z osobnego odłączonego worktree, bez commitu. `round kill-round --question <qid>` zatrzymuje
-konkretne pytanie. Ustaw `CHAOS_TOOLS` na `ai/orchestration`; opis przepływu
-jest w jego README. Flagi `--data`, `--tools` i `--state` pozwalają jawnie podać ścieżki.
-
-## Pierwsza runda na hoście wykonującym
-
-Wykonuj komendy z katalogu projektu. Utwórz plik `prompt.txt` z krótką prośbą, np. „Napisz OK”.
-Użyj osobnego, przygotowanego katalogu roboczego i działającego modelu OpenCode.
+Run from the project directory. Create a short prompt file and use a separate working directory and a model that works in your OpenCode setup.
 
 Windows:
 
 ```powershell
-Set-Content -Encoding utf8 prompt.txt 'Odpowiedz tylko OK.'
+Set-Content -Encoding utf8 prompt.txt 'Answer OK only.'
 ./chaos.exe start --state ./probe-state --dir . --prompt-file ./prompt.txt --opencode "$env:APPDATA\npm\node_modules\@opencode\cli\bin\opencode.exe" --model 'opencode-go/deepseek-v4.1-flash#high'
 ```
 
 Linux:
 
 ```sh
-printf 'Odpowiedz tylko OK.\n' > prompt.txt
+printf 'Answer OK only.\n' > prompt.txt
 ./chaos start --state ./probe-state --dir . --prompt-file ./prompt.txt --model 'opencode-go/deepseek-v4.1-flash#high'
 ```
 
-Polecenie zwróci JSON z `id`. Wstaw to ID do poniższych poleceń, zastępując `<ID>`:
+The command prints JSON with an `id`. Use that ID:
 
 ```text
 chaos status --state ./probe-state --id <ID>
@@ -82,78 +75,77 @@ chaos wait --state ./probe-state --id <ID> --timeout 10m
 chaos status --state ./probe-state
 ```
 
-Na jednego z kilku workerów w tym samym katalogu stanu możesz czekać przez
-`chaos wait-any --state ./probe-state --id <ID1>,<ID2> --timeout 10m`. Jeśli kilka rund już się
-zakończyło, wraca ta z najwcześniejszym `finished_at`; przy remisie decyduje ID.
+`wait` polls local state every 200 ms. A `wait` timeout does not stop the round. `--round-timeout 1h` limits the OpenCode run independently of the wait: after the limit Chaos signals the process group on Linux or runs `taskkill /t /f` on Windows. A confirmed stop gives `failed` with `exit_code: 124`; an unconfirmed stop gives `unknown`, so inspect the processes before retrying. Exit code 0 means the process ended correctly, not that the model did the work correctly.
 
-Na Windowsie użyj `./chaos.exe`; na Linuksie `./chaos`. `wait` odpytuje lokalny stan co 200 ms.
-`start --round-timeout 1h` ustawia limit wykonania OpenCode niezależny od oczekiwania.
-Po upływie limitu Chaos wysyła sygnał do grupy procesu na Linuksie lub uruchamia systemowe
-`taskkill /t /f` na Windowsie. Potwierdzone zakończenie daje `failed` z `exit_code: 124`.
-Jeśli zakończenia nie da się potwierdzić, wynik to `unknown` i trzeba sprawdzić procesy przed
-ponowieniem. Dotyczy to zwykłych potomków pozostających w grupie lub drzewie procesu.
-Timeout `wait` nie zatrzymuje rundy. Po zakończeniu wynik jest w `probe-state/<ID>/result.json`,
-stan przejścia i PID runnera w `state.json`, strumień OpenCode w `opencode.jsonl`, błędy w
-`opencode.stderr`, a ewentualny błąd procesu rundy w `runner.log`. Wynik zawiera ostatni
-top-level `sessionID` znaleziony w strumieniu, gotowy do przekazania w następnym `--session`.
-`status --state <katalog>` bez `--id` wyświetla wszystkie rozpoznane rundy z ich ID, stanem,
-tytułem, agentem, ścieżką worktree (`--dir`) i kluczem.
-Kod zakończenia 0 oznacza poprawne zakończenie procesu, nie poprawność pracy modelu.
+## Commands
 
-Pliki JSON są zapisywane przez plik tymczasowy w tym samym katalogu, `Sync` i `Rename`.
-To ogranicza ryzyko niepełnego zapisu; biblioteka Go nie gwarantuje atomowej podmiany pliku na
-wszystkich systemach plików i platformach. `status`/`wait` nie fabrykują trwałego wyniku. Stan
-`lost` jest zwracany tylko po potwierdzeniu, że runner o zapisanej tożsamości PID zakończył się;
-brak stanu, brak tożsamości procesu lub brak uprawnień daje `unknown`. Dla PID zapisywany jest
-czas utworzenia procesu (na Linuksie również boot ID), by ograniczyć ryzyko ponownego użycia PID.
-Stare rundy bez `state.json` pozostają `unknown`. Stan `pending` bez runnera po 30 sekundach
-zwraca `unknown`; CLI nie może dowieść, czy proces został przerwany przed startem.
+| Command | Purpose |
+|---|---|
+| `start` | Start one OpenCode round in `--dir` with `--prompt-file`; requires `--state`. |
+| `status` | Show one job (`--id`) or list all known jobs (`--state` only). |
+| `wait` | Wait for one job to finish; `--timeout` defaults to 30m. |
+| `wait-any` | Wait for the first of several jobs (`--id` list) to finish. |
+| `kill` | Ask a runner to cancel one job and wait for confirmation. |
+| `round launch` | Start a task round in a Git worktree (`--project`, `--task`, `--round`, `--repo`). |
+| `round explore` | Answer one explorer question (`--question`, `specs/<project>/q/<id>.md`). |
+| `round status` | Show the rounds recorded for a project. |
+| `round wait-any` | Wait for one round to reach a finalizable state. |
+| `round kill-round` | Cancel a task round or an explorer question. |
 
-## Zatrzymanie wybranej rundy
+`internal-run` is the detached runner started by `start`; do not call it directly.
 
-`chaos kill --state ./probe-state --id <ID> --timeout 30s` zleca istniejącemu runnerowi
-zakończenie konkretnego joba. Podaj ID Chaos, czyli jedno uruchomienie workera. Sesja
-OpenCode pozostaje zapisana i może posłużyć do kolejnej rundy. Potwierdzenie ma stan
-`cancelled` i kod 130. Ponowienie dla już anulowanego joba zwraca ten sam wynik.
-Jeśli upłynie czas oczekiwania na potwierdzenie, sprawdź status lub ponów `kill`.
-Polecenie odmawia dla jobów starszego runnera, który nie obsługuje anulowania.
+## Configuration
 
-## Format dla skryptów
+| Flag or variable | Default | Description |
+|---|---|---|
+| `--state` | - | Directory for job data (required for `start`, `status`, `wait`, `kill`). |
+| `--dir` | - | OpenCode working directory for `start` (required). |
+| `--prompt-file` | - | UTF-8 prompt file for `start` (required). |
+| `--opencode` / `OPENCODE_BIN` | `opencode` | OpenCode executable. |
+| `--model` | OpenCode default | `provider/model#variant` passed to `opencode run`. |
+| `--session` | - | OpenCode session ID to continue. |
+| `--agent` | - | OpenCode agent passed to `opencode run`. |
+| `--title` | - | Human-readable round title. |
+| `--round-timeout` | `0` (no limit) | Maximum OpenCode execution time. |
+| `--key` | - | Idempotency key; a repeated start with the same request returns the same job. |
+| `--format` | `json` | `start`: `json` or `id`; `status`/`wait`/`wait-any`: `json` or `fields`. |
+| `ORCH_DATA` | - | Orchestrator data directory for `round` (contains `specs/` and `runs/`). |
+| `CHAOS_TOOLS` | `../ai/orchestration` | Orchestration tooling directory; its parent's parent is the workspace root. |
+| `CHAOS_STATE` | `runs/.chaos-state` | Override the job state directory for `round`. |
+| `BASE_REF_OVERRIDE` | `main` | Git base ref for new round worktrees. |
+| `VARIANT_OVERRIDE` | `high` | Model variant appended when `--model` has no `#variant`. |
 
-`start --format id` wypisuje jeden identyfikator joba. `status --id <ID> --format fields`,
-`wait --format fields` i `wait-any --format fields` wypisują jeden rekord: ID, stan i całkowity
-kod wyjścia oddzielone tabulatorami. Dla statusu nieterminalnego kod jest wartością zastępczą
-i należy interpretować stan. Błąd zwraca kod procesu różny od zera. Domyślne wyjście pozostaje JSON.
+`round` also reads `specs/<project>/common/project.env` (`ROOT`, `BASE_REF`, `MAX_PARALLEL`, `TEST_TIMEOUT`, `ROUND_TIMEOUT`).
 
-## Kontynuacja i równoległość
+## Script output
 
-`sessionID` jest również polem wyniku. Przy kolejnym `start` dodaj `--session <sessionID>` oraz
-nowy plik promptu. Sprawdź, czy OpenCode pamięta wcześniejszą wiadomość. `--agent` i `--title`
-przekazywane są do `opencode run`. Równoległe próby wykonuj w osobnych katalogach roboczych i
-z różnymi sesjami. CLI nie blokuje równoczesnych rund tej samej sesji.
+`start --format id` prints one job ID. `status --id <ID> --format fields`, `wait --format fields` and `wait-any --format fields` print one record: ID, state and the overall exit code separated by tabs. For a non-terminal status the exit code is a placeholder, so interpret the state. Errors exit with a non-zero process code; JSON stays the default.
 
-Opcjonalny `--key <wartość>` rezerwuje powtórzenie z dokładnie tym samym katalogiem, promptem,
-agentem, tytułem, modelem, sesją i ścieżką OpenCode. Kolejny start z tym kluczem zwraca ten sam
-ID, a różne parametry dają błąd. Rezerwacja jest plikiem z wyłącznym utworzeniem, więc równoległy
-start nie tworzy drugiego joba. Awaria pomiędzy zapisem rezerwacji i uruchomieniem runnera może
-zostawić niekompletną rezerwację; CLI zwraca dla niej `unknown` lub jawny błąd rezerwacji zamiast
-uruchomić drugą rundę.
+## State files
 
-## Odłączenie SSH
+Each round writes its files under `<state>/<ID>/`: `state.json` (transition state and runner PID), `result.json` (terminal state, exit code, `finished_at`, last top-level `sessionID`), `opencode.jsonl` (event stream), `opencode.stderr` and `runner.log`.
 
-Zainstaluj/zbuduj tę samą aplikację na serwerze i użyj istniejącego OpenSSH. Zdalnie uruchom
-`chaos start` z bezwzględnymi ścieżkami dostępnymi na serwerze, zapisz zwrócone ID, a potem
-zamknij połączenie SSH. Po odczekaniu połącz się ponownie i sprawdź `status` oraz logi.
-To rzeczywisty test odłączenia: nie należy zakładać jego wyniku, szczególnie na Windowsie.
-W tej wersji zdalną komendę SSH uruchamia się bezpośrednio; profile i lokalny wrapper SSH
-nie są jeszcze zaimplementowane.
+They contain the prompt text and the OpenCode output. Keep the state directory private, do not add it to Git and do not put secrets in prompts. See [docs/usage.md](docs/usage.md) for the lifecycle, timeout and recovery rules.
 
-Pliki stanu zawierają treść promptu i wyjście OpenCode. Umieść je w prywatnym katalogu,
-nie dodawaj do Git i nie umieszczaj w promptach sekretów. Po próbach usuń dane świadomie.
+## Limitations
 
-## Wyniki weryfikacji 2026-12-08
+- SSH profiles and a remote wrapper are not implemented; the remote host is driven with plain OpenSSH (see [docs/usage.md](docs/usage.md#detached-ssh-runs)).
+- The prototype shares the OpenCode configuration and database.
+- Nothing prevents concurrent rounds on the same OpenCode session.
+- `unknown` and `lost` describe what the CLI could not prove; inspect the machine before retrying.
 
-- Docker z Go 1.24 uruchomił testy i skompilował binarki dla Windows amd64 i Linux amd64.
-- Na Windows nowa binarka uruchomiła dwie równoległe rundy OpenCode 2.4.4 w osobnych katalogach testowych. `wait-any` zwrócił wcześniej zakończoną rundę, a kontynuacja pierwszej sesji poprawnie odtworzyła tekst z poprzedniej wiadomości.
-- Na Windows sprawdzono dwa jednoczesne wywołania z tym samym `--key`, ponowienie z identycznym promptem i odmowę dla zmienionego promptu. Użyto brakującego pliku OpenCode jako kontrolowanego błędu.
-- Testy wykonano w zwykłych katalogach. Pełna fala w worktree, rzeczywisty Debian i przerwanie połączenia SSH pozostają do sprawdzenia.
+## Documentation
+
+Start at [docs/index.md](docs/index.md): [usage](docs/usage.md) (lifecycle, state and recovery), [rounds](docs/rounds.md) (orchestrator integration) and [verification](docs/verification.md) (the 2026-12-08 test log).
+
+## Support
+
+Bug reports and feature requests: [open an issue](https://github.com/CaffeinatedPinguin/ai-cli/issues/new/choose) using a form. Pull requests from outside contributors are not accepted. Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+Report vulnerabilities privately. See [SECURITY.md](SECURITY.md). Do not open public issues for security problems.
+
+## License
+
+[MIT](LICENSE) © CaffeinatedPinguin
