@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# filter.sh <projekt> <task> <repo> : cheap filter, no code reading.
+# Last line is always: FILTER: pass   or   FILTER: fail: <reasons>
+set -uo pipefail
+. "$(dirname "$0")/_common.sh" "$1"
+TASK=$2; REPO=$3; WT=$ROOT/_wt/$REPO-$TASK
+# A cancelled or unfinished round has no WIP snapshot to filter.
+latest_round_state=$(printf '%s\n' "$RUNS/$TASK".r*.state | sort -V | tail -1)
+if [ -f "$latest_round_state" ]; then
+  read -r phase code _ owner < "$latest_round_state" || { echo "FILTER: fail: unreadable-round-state"; exit 1; }
+  if [ "$owner" = "$PROJECT" ]; then
+    case "$phase:$code" in
+      running:*) echo "FILTER: fail: round-unfinished"; exit 1;;
+      done:124) echo "FILTER: fail: round-timeout"; exit 1;;
+      done:130) echo "FILTER: fail: round-cancelled"; exit 1;;
+    esac
+  fi
+fi
+cd "$WT" || exit 2
+BASE=$(cat .task/base) || { echo "FILTER: fail: missing-base"; exit 1; }
+FAIL=()
+git diff --quiet "$BASE" HEAD --; DIFF_RC=$?
+[ "$DIFF_RC" -le 1 ] || { echo "FILTER: fail: git-diff-error"; exit 1; }
+[ -f .task/spec.md ] && [ -f .task/spec.sha ] || { echo "FILTER: fail: missing-spec"; exit 1; }
+
+# Globs from a "## <heading>" section of the spec: shared parser, same as speclint.sh.
+. "$TOOLS/scripts/_spec.sh"
+mapfile -t ALLOW < <(spec_globs .task/spec.md "Pliki dozwolone")
+mapfile -t DENY < <(spec_globs .task/spec.md "Pliki zakazane")
+match() { local f=$1; shift; local g; for g in "$@"; do [[ $f == $g ]] && return 0; done; return 1; }
+# A public env file is listed by path in specs/<projekt>/common/public-env-files and holds only VITE_* keys,
+# which Vite inlines into the browser bundle, so they are public by definition. Anything else stays secret.
+is_public_env() {
+  local list=$P/common/public-env-files
+  [ -f "$list" ] && grep -qxF "$1" "$list" && [ -f "$1" ] || return 1
+  ! grep -vE '^[[:space:]]*(#.*)?$' "$1" | grep -qvE '^VITE_[A-Z0-9_]+=[^[:space:]]*$'
+}
+is_secret() { is_public_env "$1" && return 1; [[ $1 == secrets/* || $1 == */secrets/* || $1 == *.sops.* || $1 == *.env || $1 == *.env.* ]]; }
+
+if [ "$(sha256sum .task/spec.md | cut -d' ' -f1)" = "$(cat .task/spec.sha)" ]; then echo "== spec sha: OK"
+else echo "== spec sha: CHANGED"; FAIL+=(spec-changed); fi
+[ ${#ALLOW[@]} = 0 ] && { echo "== WARNING: no allowlist parsed from spec"; FAIL+=(no-allowlist); }
+
+echo "== files (A/M/D/R)"
+while IFS=$'\t' read -r st f rest; do
+  [ -n "${rest:-}" ] && f=$rest   # renames: check the new path
+  mark=""
+  match "$f" "${ALLOW[@]}" || { mark=" <- NOT ALLOWED"; FAIL+=("not-allowed:$f"); }
+  match "$f" "${DENY[@]}" && { mark=" <- FORBIDDEN"; FAIL+=("forbidden:$f"); }
+  is_secret "$f" && { mark=" <- SECRET PATH"; FAIL+=("secret:$f"); }
+  echo "  $st $f$mark"
+done < <(git diff --name-status "$BASE"..HEAD)
+
+echo "== flags"
+git diff "$BASE"..HEAD -U0 | grep '^[+-]' | grep -v '^+++\|^---' \
+  | grep -nE 'skip|xfail|\.only\(|type: ?ignore|noqa|assert|[Tt]imeout|no_log: false|remove_volumes: true|--volumes|rm -rf' \
+  | cut -c1-160 | head -40
+if git diff "$BASE"..HEAD | grep -qE '^\+.*(AGE-SECRET-KEY|BEGIN [A-Z ]*PRIVATE KEY)'; then
+  echo "  SECRET MATERIAL ADDED"; FAIL+=(secret-material)
+fi
+
+echo "== stat"; git diff --stat "$BASE"..HEAD | tail -3
+echo "== report"
+if [ -f .task/report.md ]; then head -20 .task/report.md; else echo "(missing)"; FAIL+=(no-report); fi
+
+echo "== tests"
+# .task/test.sh is the caching wrapper: when the worker's last full run was green on this exact tree,
+# it answers "GATE: cached ..." at once instead of running the gate again.
+OUT=$(GATE_ACTOR=accept timeout "$TEST_TIMEOUT" bash .task/test.sh 2>&1); RC=$?
+printf '%s\n' "$OUT" | tail -25
+[ $RC = 124 ] && FAIL+=(tests-timeout)
+[ "$RC" -eq 0 ] && gate_green "$OUT" || FAIL+=(tests-red)
+
+if [ ${#FAIL[@]} = 0 ]; then echo "FILTER: pass"; else echo "FILTER: fail: ${FAIL[*]}"; exit 1; fi

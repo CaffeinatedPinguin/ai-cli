@@ -20,8 +20,8 @@ Domain: ../ai/domains/devops/AGENTS.md (generic rules; this file adds only local
 - Go 1.22, standard library only. Do not add modules without asking; `go.mod` has no requirements.
 - Keep OS-specific process code in `internal/platform`, split by file, and keep both Windows and
   Linux behavior documented in `docs/usage.md`.
-- The round commands and their file layout are a contract with the external `ai/orchestration`
-  tooling; change `docs/rounds.md` with the code.
+- The round commands and their file layout are a contract with the tooling in `orchestration/`.
+  Update `docs/rounds.md` when changing the contract.
 - State directories contain prompt text and full OpenCode output. Never commit them, never put
   secrets in prompts.
 - Workflow actions are pinned to full commit SHAs; Dependabot updates them. Do not edit a SHA by

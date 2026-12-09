@@ -7,7 +7,7 @@
 
 **Status:** working prototype, maintained by one person, best effort. There are no releases yet; build from source. See [Support](#support).
 
-`chaos` starts one OpenCode worker per round, detached from the terminal, with its own state directory, timeout and cancellation. The `round` commands implement the orchestration skill: parallel rounds in separate Git worktrees and explorer questions. Verification, review and integration stay in the existing orchestrator flow.
+`chaos` starts one OpenCode worker per round, detached from the terminal, with its own state directory, timeout and cancellation. The `round` commands run parallel worker rounds and explorer questions in separate Git worktrees. This checkout also includes the [delegation skill](skills/opencode-delegate/SKILL.md) and its editable scripts for acceptance gates, recording verdicts and integration. See the [orchestration setup](docs/rounds.md#setup).
 
 ## Features
 
@@ -110,7 +110,7 @@ chaos status --state ./probe-state
 | `--key` | - | Idempotency key; a repeated start with the same request returns the same job. |
 | `--format` | `json` | `start`: `json` or `id`; `status`/`wait`/`wait-any`: `json` or `fields`. |
 | `ORCH_DATA` | - | Orchestrator data directory for `round` (contains `specs/` and `runs/`). |
-| `CHAOS_TOOLS` | `../ai/orchestration` | Orchestration tooling directory; its parent's parent is the workspace root. |
+| `CHAOS_TOOLS` | `<ORCH_DATA>/../ai/orchestration` | Set to this checkout's `orchestration/` directory to use the bundled skill and scripts. |
 | `CHAOS_STATE` | `runs/.chaos-state` | Override the job state directory for `round`. |
 | `BASE_REF_OVERRIDE` | `main` | Git base ref for new round worktrees. |
 | `VARIANT_OVERRIDE` | `high` | Model variant appended when `--model` has no `#variant`. |
@@ -136,7 +136,7 @@ They contain the prompt text and the OpenCode output. Keep the state directory p
 
 ## Documentation
 
-Start at [docs/index.md](docs/index.md): [usage](docs/usage.md) (lifecycle, state and recovery), [rounds](docs/rounds.md) (orchestrator integration) and [verification](docs/verification.md) (the 2026-12-08 test log).
+Start at [docs/index.md](docs/index.md): [usage](docs/usage.md) (lifecycle, state and recovery), [rounds](docs/rounds.md) (orchestrator integration) and [verification](docs/verification.md) (test results and gaps).
 
 ## Support
 

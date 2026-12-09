@@ -1,4 +1,6 @@
-# Verification log, 2026-12-08
+# Verification log
+
+## 2026-12-08
 
 Results observed while developing the prototype. They describe one machine and one OpenCode
 version; they are not a CI guarantee.
@@ -12,3 +14,12 @@ version; they are not a CI guarantee.
   controlled error.
 - The tests ran in ordinary directories. A full round wave in worktrees, a real Debian host and an
   interrupted SSH connection remain to be verified.
+
+## 2026-12-09
+
+- On native Windows with Git Bash and in a Debian container, a fixture OpenCode worker exercised
+  parallel worktrees, `wait-any`, targeted cancellation, feedback in the recorded session and
+  explorer answer publication. The bundled filter, integration gate and log audit passed.
+- All bundled shell scripts passed `bash -n`. The delegation skill passed the skill validator.
+- The packaged workflow was exercised with a fixture. A live end-to-end round on a Debian host
+  and recovery after disconnecting SSH remain to be verified.

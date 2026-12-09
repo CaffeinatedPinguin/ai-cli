@@ -3,6 +3,32 @@
 This page owns the `round` commands and the layout they expect. `start`, `status`, `wait`, `wait-any`
 and `kill` are described in [usage](usage.md).
 
+## Setup
+
+Use the [opencode-delegate skill](../skills/opencode-delegate/SKILL.md). If your client loads a copy
+of the skill from its own skill directory, keep this checkout available for scripts and profiles.
+The Bash scripts require GNU coreutils, including `timeout` and `sha256sum`. On Windows, run them with
+Git Bash and keep its tools on the worker's `PATH`. Set `OPENCODE_BIN` to the real `opencode.exe`.
+
+1. Set `CHAOS_TOOLS` to the absolute path of this checkout's `orchestration/` directory and set
+   `ORCH_DATA` to a separate directory for project data.
+2. Set `ROOT` in `$ORCH_DATA/specs/<project>/common/project.env` to the absolute directory
+   containing the target repositories. On Windows, use forward slashes, e.g.
+   `ROOT="C:/work/checkouts"`.
+3. Use the [spec template](../orchestration/templates/spec.md) and
+   [gate template](../orchestration/templates/gate.sh) to create
+   `specs/<project>/<task>.v1.md` and `specs/<project>/common/test-<repo>.sh` in `ORCH_DATA`.
+   Configure the gate to print `ALL-OK` as its final line after all checks pass.
+
+```bash
+chaos round launch --project demo --repo app --task first --round 1
+chaos round wait-any --project demo --timeout 40m
+bash "$CHAOS_TOOLS/scripts/filter.sh" demo first app
+```
+
+Edit `orchestration/scripts/` directly to maintain gates, filters, logging and integration without
+rebuilding the binary. Keep local specs, gates, worktrees, state and logs out of the tools checkout.
+
 ## Expected layout
 
 `round` works on an existing orchestrator data directory (`--data` or `ORCH_DATA`), the project
@@ -10,9 +36,13 @@ specs and the orchestration tooling (`--tools` or `CHAOS_TOOLS`, default `<data>
 
 ```text
 <workspace>/                # ROOT from project.env
-├── ai/orchestration/       # CHAOS_TOOLS: agents/ and scripts/gate-run.sh
 ├── _wt/                    # worktrees created by round
 └── <repo>/
+
+<ai-cli checkout>/
+├── agents/opencode/        # worker and explorer profiles
+├── orchestration/          # CHAOS_TOOLS: scripts and templates
+└── skills/opencode-delegate/
 
 <ORCH_DATA>/
 ├── specs/<project>/        # <task>.v<N>.md, q/<question>.md, common/, ref/<task>/
@@ -30,7 +60,7 @@ Optional `specs/<project>/common/project.env` accepts static `NAME=value` lines 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `ROOT` | parent of `ai/` | Absolute workspace root that contains the repositories and `_wt/`. |
+| `ROOT` | parent of the tools checkout | Absolute workspace root that contains the repositories and `_wt/`. |
 | `BASE_REF` | `main` | Git ref a new task worktree starts from (`BASE_REF_OVERRIDE` wins). |
 | `MAX_PARALLEL` | `8` | Maximum rounds counted as running before a launch returns `WAVE FULL`. |
 | `TEST_TIMEOUT` | `900` | Timeout in seconds passed to the round prompt for the fast gate. |
