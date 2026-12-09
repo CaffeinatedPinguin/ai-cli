@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package platform
 
 import (
 	"errors"
@@ -11,20 +11,20 @@ import (
 	"syscall"
 )
 
-func stateFileBusy(_ error) bool { return false }
+func StateFileBusy(_ error) bool { return false }
 
-func prepareWorkerTimeout(cmd *exec.Cmd) {
+func PrepareWorkerTimeout(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func stopWorker(pid int, identity string) error {
-	if identity == "" || processStatus(pid, identity) != "alive" {
+func StopWorker(pid int, identity string) error {
+	if identity == "" || ProcessStatus(pid, identity) != "alive" {
 		return errors.New("cannot confirm worker process identity")
 	}
 	return syscall.Kill(-pid, syscall.SIGKILL)
 }
 
-func processIdentity(pid int) string {
+func ProcessIdentity(pid int) string {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return ""
@@ -44,7 +44,7 @@ func processIdentity(pid int) string {
 	return strings.TrimSpace(string(boot)) + ":" + fields[19] // boot ID + field 22 (starttime), protects against PID reuse/reboot.
 }
 
-func processStatus(pid int, expected string) string {
+func ProcessStatus(pid int, expected string) string {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -63,7 +63,7 @@ func processStatus(pid int, expected string) string {
 	if fields[0] == "Z" {
 		return "dead"
 	}
-	got := processIdentity(pid)
+	got := ProcessIdentity(pid)
 	if got == "" {
 		if _, err := os.Stat("/proc/" + strconv.Itoa(pid)); os.IsNotExist(err) {
 			return "dead"

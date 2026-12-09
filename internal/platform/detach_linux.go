@@ -1,14 +1,14 @@
 //go:build linux
 
-package main
+package platform
 
 import (
 	"os/exec"
 	"syscall"
 )
 
-func suppressConsoleWindow(_ *exec.Cmd) {}
+func SuppressConsoleWindow(_ *exec.Cmd) {}
 
-func detach(cmd *exec.Cmd) {
+func Detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }

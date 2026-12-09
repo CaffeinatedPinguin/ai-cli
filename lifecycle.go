@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/CaffeinatedPinguin/ai-cli/internal/platform"
 )
 
 type jobSummary struct {
@@ -75,7 +77,7 @@ func listJobs(root string) error {
 		if state.State == "pending" && !state.CreatedAt.IsZero() && time.Since(state.CreatedAt) > 30*time.Second {
 			item.State = "unknown"
 		}
-		if state.State == "running" && (state.PID <= 0 || state.PIDStart == "" || processStatus(state.PID, state.PIDStart) == "unknown") {
+		if state.State == "running" && (state.PID <= 0 || state.PIDStart == "" || platform.ProcessStatus(state.PID, state.PIDStart) == "unknown") {
 			item.State = "unknown"
 		}
 		if out, done, e := readOutcome(root, config.ID); e != nil {
@@ -130,7 +132,7 @@ func validID(id string) bool {
 func retryStateIO(operation func() error) error {
 	for i := 0; ; i++ {
 		err := operation()
-		if !stateFileBusy(err) || i == 19 {
+		if !platform.StateFileBusy(err) || i == 19 {
 			return err
 		}
 		time.Sleep(25 * time.Millisecond)
@@ -270,7 +272,7 @@ func killJob(args []string) error {
 			}
 			if st.ID != *id || !st.Cancelable ||
 				(st.State != "pending" && (st.State != "running" || st.PID <= 0 ||
-					st.PIDStart == "" || processStatus(st.PID, st.PIDStart) != "alive")) {
+					st.PIDStart == "" || platform.ProcessStatus(st.PID, st.PIDStart) != "alive")) {
 				return errors.New("runner unavailable or incompatible; cannot safely cancel this job")
 			}
 			if err := os.Mkdir(filepath.Join(dir, "cancel"), 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -322,7 +324,7 @@ func readOutcome(root, id string) (result, bool, error) {
 	if state.ID != id {
 		return result{}, false, errors.New("job state ID mismatch")
 	}
-	if state.State == "running" && state.PID > 0 && state.PIDStart != "" && processStatus(state.PID, state.PIDStart) == "dead" {
+	if state.State == "running" && state.PID > 0 && state.PIDStart != "" && platform.ProcessStatus(state.PID, state.PIDStart) == "dead" {
 		// Recheck after observing process exit: the runner may have published its
 		// result between our first read and the process liveness check.
 		if b, e := readStateFile(filepath.Join(dir, "result.json")); e == nil {

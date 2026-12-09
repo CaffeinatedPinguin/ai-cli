@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/CaffeinatedPinguin/ai-cli/internal/platform"
 )
 
 // The test binary also acts as a fake OpenCode executable, with no network or credentials.
@@ -23,12 +25,12 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "run" {
 		if path := os.Getenv("CHAOS_TIMEOUT_CHILD_FILE"); path != "" {
 			child := exec.Command(os.Args[0], "timeout-child")
-			suppressConsoleWindow(child)
+			platform.SuppressConsoleWindow(child)
 			if err := child.Start(); err != nil {
 				os.Exit(2)
 			}
 			pid := child.Process.Pid
-			if err := os.WriteFile(path, []byte(strconv.Itoa(pid)+" "+processIdentity(pid)), 0600); err != nil {
+			if err := os.WriteFile(path, []byte(strconv.Itoa(pid)+" "+platform.ProcessIdentity(pid)), 0600); err != nil {
 				_ = child.Process.Kill()
 				os.Exit(2)
 			}
@@ -51,7 +53,7 @@ func TestRoundTimeoutStopsWorkerAndChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherWorker := exec.Command(self, "timeout-child")
-	suppressConsoleWindow(otherWorker)
+	platform.SuppressConsoleWindow(otherWorker)
 	if err := otherWorker.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +62,7 @@ func TestRoundTimeoutStopsWorkerAndChild(t *testing.T) {
 		_ = otherWorker.Wait()
 	})
 	otherPID := otherWorker.Process.Pid
-	otherIdentity := processIdentity(otherPID)
+	otherIdentity := platform.ProcessIdentity(otherPID)
 	if otherIdentity == "" {
 		t.Fatal("cannot read independent worker identity")
 	}
@@ -88,7 +90,7 @@ func TestRoundTimeoutStopsWorkerAndChild(t *testing.T) {
 		t.Fatalf("invalid child PID: %s", fields[0])
 	}
 	t.Cleanup(func() {
-		if processStatus(pid, fields[1]) == "alive" {
+		if platform.ProcessStatus(pid, fields[1]) == "alive" {
 			if p, err := os.FindProcess(pid); err == nil {
 				_ = p.Kill()
 				_ = p.Release()
@@ -96,15 +98,15 @@ func TestRoundTimeoutStopsWorkerAndChild(t *testing.T) {
 		}
 	})
 	for until := time.Now().Add(2 * time.Second); time.Now().Before(until); {
-		if processStatus(pid, fields[1]) == "dead" {
+		if platform.ProcessStatus(pid, fields[1]) == "dead" {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if processStatus(pid, fields[1]) != "dead" {
+	if platform.ProcessStatus(pid, fields[1]) != "dead" {
 		t.Fatal("worker child survived the execution deadline")
 	}
-	if processStatus(otherPID, otherIdentity) != "alive" {
+	if platform.ProcessStatus(otherPID, otherIdentity) != "alive" {
 		t.Fatal("execution deadline stopped an independent worker")
 	}
 	record, err := os.ReadFile(filepath.Join(dir, "result.json"))

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/CaffeinatedPinguin/ai-cli/internal/platform"
 )
 
 var roundName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -319,7 +321,7 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 		"--model", r.Model, "--session", r.Session, "--round-timeout", r.Timeout.String(),
 		"--key", key, "--format", "id"}
 	cmd := exec.Command(self, args...)
-	suppressConsoleWindow(cmd)
+	platform.SuppressConsoleWindow(cmd)
 	id, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -416,7 +418,7 @@ func (c roundConfig) observe(r nativeRound) (roundEvent, result, bool, error) {
 		return e, o, false, errors.New("mismatched job state")
 	}
 	e.State = st.State
-	if st.State == "running" && (st.PID <= 0 || st.PIDStart == "" || processStatus(st.PID, st.PIDStart) == "unknown") {
+	if st.State == "running" && (st.PID <= 0 || st.PIDStart == "" || platform.ProcessStatus(st.PID, st.PIDStart) == "unknown") {
 		e.State = "unknown"
 	}
 	return e, o, false, nil
@@ -601,7 +603,7 @@ func (c roundConfig) finalize(r nativeRound, o result) error {
 
 func gitOutput(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	suppressConsoleWindow(cmd)
+	platform.SuppressConsoleWindow(cmd)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	b, err := cmd.Output()

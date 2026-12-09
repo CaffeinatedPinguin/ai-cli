@@ -11,7 +11,12 @@ Profile SSH nie są zaimplementowane. Uruchomienie na zdalnym hoście korzysta z
 Wymagania obejmują Go 1.22 lub nowsze do kompilacji, skonfigurowane OpenCode do uruchamiania
 workerów oraz Git do obsługi worktree. Prototyp korzysta ze wspólnej konfiguracji i bazy OpenCode.
 
-## Kompilacja
+## Układ kodu
+
+- Katalog główny zawiera CLI, stan jobów i obsługę rund (`round_*.go`). Testy leżą obok kodu.
+- `internal/platform` zawiera obsługę procesów i błędów plików specyficzną dla Windowsa i Linuksa.
+
+## Kompilacja lokalna
 
 Na Windowsie:
 

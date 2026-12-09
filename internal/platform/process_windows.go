@@ -1,6 +1,6 @@
 //go:build windows
 
-package main
+package platform
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"unsafe"
 )
 
-func stateFileBusy(err error) bool {
+func StateFileBusy(err error) bool {
 	return errors.Is(err, syscall.Errno(32)) || errors.Is(err, syscall.Errno(33))
 }
 
@@ -24,16 +24,16 @@ var getProcessTimes = kernel32.NewProc("GetProcessTimes")
 var waitForSingleObject = kernel32.NewProc("WaitForSingleObject")
 var getExitCodeProcess = kernel32.NewProc("GetExitCodeProcess")
 
-func prepareWorkerTimeout(_ *exec.Cmd) {} // The Windows worker already has CREATE_NO_WINDOW.
+func PrepareWorkerTimeout(_ *exec.Cmd) {} // The Windows worker already has CREATE_NO_WINDOW.
 
-func stopWorker(pid int, identity string) error {
+func StopWorker(pid int, identity string) error {
 	// Keep the process object alive so Windows cannot recycle the PID during taskkill.
 	handle, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
 	if err != nil {
 		return fmt.Errorf("opening worker process: %w", err)
 	}
 	defer syscall.CloseHandle(handle)
-	if identity == "" || processStatus(pid, identity) != "alive" {
+	if identity == "" || ProcessStatus(pid, identity) != "alive" {
 		return errors.New("cannot confirm worker process identity")
 	}
 	systemRoot := os.Getenv("SystemRoot")
@@ -44,14 +44,14 @@ func stopWorker(pid int, identity string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(systemRoot, "System32", "taskkill.exe"),
 		"/pid", strconv.Itoa(pid), "/t", "/f")
-	suppressConsoleWindow(cmd)
+	SuppressConsoleWindow(cmd)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("taskkill: %w: %s", err, output)
 	}
 	return nil
 }
 
-func processIdentity(pid int) string {
+func ProcessIdentity(pid int) string {
 	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
 	if err != nil {
 		return ""
@@ -65,7 +65,7 @@ func processIdentity(pid int) string {
 	return fmt.Sprintf("%08x%08x", created.HighDateTime, created.LowDateTime)
 }
 
-func processStatus(pid int, expected string) string {
+func ProcessStatus(pid int, expected string) string {
 	h, err := syscall.OpenProcess(0x1000|syscall.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		if errno, ok := err.(syscall.Errno); ok && errno == 87 {
@@ -89,7 +89,7 @@ func processStatus(pid int, expected string) string {
 	if exitCode != 259 {
 		return "dead"
 	}
-	got := processIdentity(pid)
+	got := ProcessIdentity(pid)
 	if got == "" {
 		return "unknown"
 	}

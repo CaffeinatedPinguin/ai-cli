@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/CaffeinatedPinguin/ai-cli/internal/platform"
 )
 
 type job struct {
@@ -265,7 +267,7 @@ func launchJob(id, jobDir, rootPath, format string) error {
 	defer log.Close()
 	cmd := exec.Command(self, "internal-run", jobDir)
 	cmd.Stdout, cmd.Stderr = log, log
-	detach(cmd)
+	platform.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return markStartFailed(jobDir, id, err)
 	}
@@ -290,7 +292,7 @@ func runJob(dir string) error {
 	}
 	res := result{ID: j.ID, State: "failed", ExitCode: -1}
 	started := time.Now().UTC()
-	state := jobState{Cancelable: true, ID: j.ID, State: "running", PID: os.Getpid(), PIDStart: processIdentity(os.Getpid()), CreatedAt: started, StartedAt: started, Title: j.Title, Agent: j.Agent, Key: j.Key, Worktree: j.Dir}
+	state := jobState{Cancelable: true, ID: j.ID, State: "running", PID: os.Getpid(), PIDStart: platform.ProcessIdentity(os.Getpid()), CreatedAt: started, StartedAt: started, Title: j.Title, Agent: j.Agent, Key: j.Key, Worktree: j.Dir}
 	if old, e := readJobState(dir); e == nil {
 		state.CreatedAt = old.CreatedAt
 	}
@@ -337,7 +339,7 @@ func runJob(dir string) error {
 	}
 	arguments = append(arguments, j.Prompt)
 	cmd := exec.Command(j.OpenCode, arguments...)
-	suppressConsoleWindow(cmd)
+	platform.SuppressConsoleWindow(cmd)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = j.Dir, output, stderr
 	err = runWorker(cmd, j.Timeout, filepath.Join(dir, "cancel"), &res)
 	if err == nil {
@@ -361,12 +363,12 @@ func runWorker(cmd *exec.Cmd, timeout time.Duration, cancelPath string, res *res
 		res.State = "unknown"
 		return fmt.Errorf("checking cancellation: %w", err)
 	}
-	prepareWorkerTimeout(cmd)
+	platform.PrepareWorkerTimeout(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	pid := cmd.Process.Pid
-	identity := processIdentity(pid)
+	identity := platform.ProcessIdentity(pid)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
@@ -400,7 +402,7 @@ waiting:
 		return err
 	default:
 	}
-	if err := stopWorker(pid, identity); err != nil {
+	if err := platform.StopWorker(pid, identity); err != nil {
 		res.State = "unknown"
 		return fmt.Errorf("%s; worker shutdown could not be confirmed: %w", reason, err)
 	}
@@ -518,7 +520,7 @@ func status(args []string, wait bool) error {
 			} else if err != nil {
 				return err
 			}
-			if st.State == "running" && (st.PID <= 0 || st.PIDStart == "" || processStatus(st.PID, st.PIDStart) == "unknown") {
+			if st.State == "running" && (st.PID <= 0 || st.PIDStart == "" || platform.ProcessStatus(st.PID, st.PIDStart) == "unknown") {
 				st.State = "unknown"
 			}
 			if st.State == "pending" && !st.CreatedAt.IsZero() && time.Since(st.CreatedAt) > 30*time.Second {
