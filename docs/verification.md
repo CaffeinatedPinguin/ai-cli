@@ -23,3 +23,13 @@ version; they are not a CI guarantee.
 - All bundled shell scripts passed `bash -n`. The delegation skill passed the skill validator.
 - The packaged workflow was exercised with a fixture. A live end-to-end round on a Debian host
   and recovery after disconnecting SSH remain to be verified.
+
+## 2026-12-13
+
+- The local Go 1.25 Bookworm container passed `bash scripts/ci.sh` and `go test -timeout 2m ./...`.
+  The offline fixture covered session continuation, a missing session, a stale report, a rename
+  out of a forbidden directory, JSON review records and ten launchers competing for one slot.
+- Docker built both amd64 binaries. The cross-compiled Go test binary passed on native Windows.
+  Git Bash and Linux both ran the integration fixture with an untracked file, an existing
+  configuration directory, a conflict path containing a space and a simulated worker timeout.
+- The worker was a local fixture. No live model, provider outage or SSH disconnect was tested.

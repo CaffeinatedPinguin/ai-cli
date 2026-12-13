@@ -50,7 +50,7 @@ od nowa, więc koszt tury rośnie z jego rozmiarem.
   Ty uruchamiasz bramki tylko przez `filter.sh`, `gate-int.sh`, `commit-if-green.sh`.
 - Pełna bramka integracyjna: raz po fali (`gate-int.sh`) i warunek pushu, nie po każdym zadaniu.
 - Nie uruchamiaj subagentów, sleepów ani pętli odpytywania statusu do oczekiwania. Po starcie fali uruchom jedno blokujące `chaos round wait-any --project <projekt> --timeout 40m` w tle narzędzia. Czekaj na powiadomienie o zakończeniu polecenia. W Codexie zachowaj uchwyt sesji narzędzia i oczekuj na zakończenie tego samego polecenia.
-- `wait-any` zwraca jedno ukończone i sfinalizowane zadanie. Obsłuż filtr, review i `logrec.sh` przed kolejnym oczekiwaniem. `heartbeat` oznacza, że praca trwała do końca oczekiwania, a `idle` oznacza brak oczekujących rund. `round status` służy do jednorazowego odczytu stanu lub diagnostyki.
+- `wait-any` zwraca jedno ukończone i sfinalizowane zadanie. Obsłuż filtr, review i `logrec.sh` przed kolejnym oczekiwaniem. `heartbeat` oznacza, że praca trwała do końca oczekiwania, a `idle` oznacza brak oczekujących rund. `round status` służy do jednorazowego odczytu stanu. Przy przerwanym starcie użyj `chaos round doctor --project <projekt>`. Sprawdź właściciela blokady przed interwencją.
 - Gdy coś jest w toku, stan czytasz przed każdą odpowiedzią użytkownikowi.
 - Gdy `wait-any` zwróci `kind: explorer` i `state: completed`, przeczytaj wskazany plik `answer`. Explorer nie wymaga commitu ani `logrec.sh`. Worker konfliktów nadal działa przez skrypt integracji i jego sesję polecenia.
 
@@ -82,6 +82,7 @@ Na Windowsie uruchamiaj skrypty w Git Bash. Chaos CLI działa również z PowerS
 - Bramka testowa: skrypt `specs/<projekt>/common/test-<repo>.sh`, który na końcu wypisuje `ALL-OK`
   tylko gdy wszystko przeszło. Brak narzędzi na Windows (np. Pythona) -> obraz Docker z narzędziami,
   zbudowany raz na projekt.
+- Używaj CLI z tej samej wersji co skrypty. `logrec.sh` korzysta z `CHAOS_BIN` lub `chaos` na PATH.
 - Potwierdź dostępność `chaos round launch --help`, Gita i OpenCode. Dla filtrów i bramek zapisanych w Bash potrzebny jest również Bash.
 
 ## 1. Rozpoznanie przez explorerów (zanim napiszesz spec)
@@ -161,7 +162,7 @@ skryptami w `$TOOLS/scripts`.
 ścieżki sekretów, flagi (skip/xfail/assert/timeout/no_log/--volumes/rm -rf), stat, raport, bramka
 testowa (zwykle `GATE: cached` po zielonym pełnym biegu workera). Ostatnia linia: `FILTER: pass` albo
 `FILTER: fail: <powody>`.
-Fail -> feedback od razu z surowym wynikiem filtra, bez czytania kodu.
+Fail -> sprawdź przyczynę. Awarię startu lub dostawcy diagnozuj oddzielnie i nie wliczaj jej do limitu prób poprawy kodu. Przy błędzie implementacji przekaż wynik filtra w feedbacku. Bez potwierdzonego ID sesji utwórz osobne zadanie z kontekstem.
 
 ## 6. Review według ryzyka (tylko po `FILTER: pass`)
 - Review robi explorer ze świeżym kontekstem, nie orkiestrator ani autor zmiany. Zleca się go na
@@ -217,6 +218,7 @@ przygotuj nowe zadanie z notatką o poprzedniej rundzie, feedbackiem i wskazanie
   własna poprawka nie tworzy nowej rundy.
 
 ## 9. Integracja
+- Używaj czystego worktree integracyjnego bez `.task/`, `.opencode/` i nieśledzonych plików. Po błędzie workera konfliktów sprawdź pozostawione zmiany przed wznowieniem.
 - Branch integracyjny dostaje zmiany tylko przez `COMMIT_MSG="type(scope): co i dlaczego" bash "$S/integrate.sh" <projekt> <task> <repo> <int-worktree>`:
   squash merge (jedno zadanie = jeden commit z opisową wiadomością, bez `wip` i bez `merge task/...`; skrypt odrzuca takie komunikaty);
   integruj zadanie raz, po ostatniej rundzie. Konflikty -> worker rozwiązuje markery według speców obu zadań.

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +61,7 @@ type roundEvent struct {
 
 func roundCommand(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: chaos round launch|explore|status|wait-any|kill-round [options]")
+		return errors.New("usage: chaos round launch|explore|status|doctor|wait-any|kill-round [options]")
 	}
 	command := args[0]
 	f := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -88,7 +90,7 @@ func roundCommand(args []string) error {
 		f.DurationVar(&timeout, "timeout", 30*time.Second, "maximum wait for confirmation")
 	case "wait-any":
 		f.DurationVar(&timeout, "timeout", 40*time.Minute, "maximum wait before a heartbeat")
-	case "status":
+	case "status", "doctor":
 	default:
 		return fmt.Errorf("unknown round command %q", command)
 	}
@@ -150,6 +152,12 @@ func roundCommand(args []string) error {
 			return errors.New("no mapped Chaos job for this project and round")
 		}
 		return killJob([]string{"--state", r.StateDir, "--id", r.ID, "--timeout", timeout.String()})
+	case "doctor":
+		findings, err := c.diagnose()
+		if err != nil {
+			return err
+		}
+		return out.Encode(findings)
 	case "status":
 		events, err := c.roundStatus()
 		if err != nil {
@@ -230,13 +238,32 @@ func roundLock(dir string) (func(), error) {
 }
 
 func (c roundConfig) launch(task string, number int, repo, oc, model string, explorer bool) (nativeRound, error) {
+	stem := (nativeRound{Task: task, Number: number, Explorer: explorer}).stem()
+	agent, title, key := "worker", fmt.Sprintf("%s-r%d", task, number), fmt.Sprintf("%s/%s/r%d", c.project, task, number)
+	if explorer {
+		agent, title, key = "explorer", stem, c.project+"/explore/"+task
+	}
+	if len(key) > 256 {
+		return nativeRound{}, errors.New("round idempotency key exceeds 256 bytes")
+	}
+
+	release, err := roundLock(filepath.Join(c.runs, ".locks", "launch-"+stem))
+	if err != nil {
+		return nativeRound{}, err
+	}
+	defer release()
 	unlock, err := roundLock(filepath.Join(c.runs, ".locks", "admission"))
 	if err != nil {
 		return nativeRound{}, err
 	}
-	defer unlock()
-	stem := (nativeRound{Task: task, Number: number, Explorer: explorer}).stem()
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+	}()
+
 	r, err := c.readRound(stem)
+	fresh := errors.Is(err, os.ErrNotExist)
 	switch {
 	case err == nil:
 		if r.Explorer != explorer || r.Project != c.project || r.Repo != repo || r.OpenCode != oc || r.Model != model || r.StateDir != c.state {
@@ -245,6 +272,8 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 		if r.ID != "" {
 			return r, nil
 		}
+		unlock()
+		unlock = nil
 		if err := validateRoundWorktree(r); err != nil {
 			return r, err
 		}
@@ -267,15 +296,23 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 				continue
 			}
 			parts, err := roundStateFields(filepath.Join(c.runs, name))
+			// A concurrent preparation may have rolled back its reservation.
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return r, err
 			}
 			owned := parts[3] == c.project
+			// The per-stem lock excludes a live launcher for this reservation.
+			if owned && name == stem+".state" && parts[0] == "starting" {
+				continue
+			}
 			sameTask := name == stem+".state" || (!explorer && strings.HasPrefix(name, task+".r"))
-			if sameTask && (!owned || parts[0] == "running" || name == stem+".state") {
+			if sameTask && (!owned || parts[0] != "done" || name == stem+".state") {
 				return r, fmt.Errorf("round state already occupied: %s", name)
 			}
-			if owned && parts[0] == "running" {
+			if owned && parts[0] != "done" {
 				// Count legacy work conservatively. Native jobs already past their
 				// execution limit still need finalization before admitting more work.
 				running++
@@ -288,6 +325,17 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 			Worktree: filepath.Join(c.root, "_wt", repo+"-"+task), StateDir: c.state,
 			OpenCode: oc, Model: model, Timeout: c.roundTimeout, Created: time.Now()}
 		r.Explorer = explorer
+		if err := c.writeState(r, fmt.Sprintf("starting %d %d %s", os.Getpid(), r.Created.Unix(), r.Project)); err != nil {
+			return r, err
+		}
+		unlock()
+		unlock = nil
+		prepared := false
+		defer func() {
+			if !prepared {
+				_ = os.Remove(filepath.Join(c.runs, stem+".state"))
+			}
+		}()
 		if explorer {
 			r.Worktree = filepath.Join(c.root, "_wt", ".explore", repo, c.project, task)
 			r.Timeout = 30 * time.Minute
@@ -304,17 +352,11 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 		if err := c.writeRound(r); err != nil {
 			return r, err
 		}
-	}
-	if err := c.writeState(r, fmt.Sprintf("running %d %d %s", os.Getpid(), r.Created.Unix(), r.Project)); err != nil {
-		return r, err
+		prepared = true
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return r, err
-	}
-	agent, title, key := "worker", fmt.Sprintf("%s-r%d", r.Task, r.Number), fmt.Sprintf("%s/%s/r%d", r.Project, r.Task, r.Number)
-	if r.Explorer {
-		agent, title, key = "explorer", r.stem(), r.Project+"/explore/"+r.Task
 	}
 	args := []string{"start", "--state", r.StateDir, "--dir", r.Worktree, "--prompt-file", r.Prompt,
 		"--opencode", r.OpenCode, "--agent", agent, "--title", title,
@@ -324,6 +366,16 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 	platform.SuppressConsoleWindow(cmd)
 	id, err := cmd.Output()
 	if err != nil {
+		// start reserves its key before it can spawn a runner. Never release
+		// capacity when an earlier attempt or a job may still own the worktree.
+		if fresh {
+			keyPath := filepath.Join(r.StateDir, "keys", fmt.Sprintf("%x.json", sha256.Sum256([]byte(key))))
+			if _, e := os.Stat(keyPath); errors.Is(e, os.ErrNotExist) {
+				if e := os.Remove(filepath.Join(c.runs, stem+".round.json")); e == nil {
+					_ = os.Remove(filepath.Join(c.runs, stem+".state"))
+				}
+			}
+		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			return r, fmt.Errorf("Chaos start: %w: %s", err, exit.Stderr)
@@ -337,6 +389,9 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 	if err := atomicWrite(filepath.Join(c.runs, stem+".chaos-id"), []byte(r.ID+"\n")); err != nil {
 		return r, err
 	}
+	if err := c.writeState(r, fmt.Sprintf("running %d %d %s", os.Getpid(), r.Created.Unix(), r.Project)); err != nil {
+		return r, err
+	}
 	return r, c.writeRound(r)
 }
 
@@ -346,7 +401,7 @@ func roundStateFields(file string) ([]string, error) {
 		return nil, err
 	}
 	f := strings.Fields(string(data))
-	if len(f) != 4 || (f[0] != "running" && f[0] != "done") {
+	if len(f) != 4 || (f[0] != "starting" && f[0] != "running" && f[0] != "done") {
 		return nil, fmt.Errorf("invalid round state: %s", file)
 	}
 	return f, nil
@@ -363,6 +418,9 @@ func (c roundConfig) rounds() ([]nativeRound, error) {
 			continue
 		}
 		r, err := c.readRound(strings.TrimSuffix(entry.Name(), ".round.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		} // launch rolled back during the scan
 		if err != nil {
 			return nil, err
 		}
@@ -430,14 +488,18 @@ func (c roundConfig) reviewed() (map[string]bool, error) {
 		return nil, err
 	}
 	ret := map[string]bool{}
-	for _, line := range strings.Split(string(data), "\n") {
+	for i, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
 		var row struct {
 			Task  string
 			Round int
 		}
-		if json.Unmarshal([]byte(line), &row) == nil && row.Task != "" && row.Round > 0 {
-			ret[roundStem(row.Task, row.Round)] = true
+		if json.Unmarshal([]byte(line), &row) != nil || row.Task == "" || row.Round < 1 {
+			return nil, fmt.Errorf("invalid log.jsonl record on line %d", i+1)
 		}
+		ret[roundStem(row.Task, row.Round)] = true
 	}
 	return ret, nil
 }
@@ -466,14 +528,18 @@ func (c roundConfig) roundStatus() ([]roundEvent, error) {
 func (c roundConfig) waitAny(timeout time.Duration) (roundEvent, error) {
 	start := time.Now()
 	deadline := start.Add(timeout)
+	var list []nativeRound
+	var review map[string]bool
+	var refresh time.Time
 	for {
-		list, err := c.rounds()
-		if err != nil {
-			return roundEvent{}, err
-		}
-		review, err := c.reviewed()
-		if err != nil {
-			return roundEvent{}, err
+		refreshed := !time.Now().Before(refresh)
+		if refreshed {
+			var err error
+			list, review, err = c.pendingRounds()
+			if err != nil {
+				return roundEvent{}, err
+			}
+			refresh = time.Now().Add(10 * time.Second)
 		}
 		type candidate struct {
 			round   nativeRound
@@ -501,6 +567,10 @@ func (c roundConfig) waitAny(timeout time.Duration) (roundEvent, error) {
 			}
 		}
 		if len(ready) > 0 {
+			if !refreshed {
+				refresh = time.Time{}
+				continue
+			}
 			sort.SliceStable(ready, func(i, j int) bool {
 				// Finalizing frees a slot and unblocks reviews, so it goes before a round that only waits for review.
 				fi, fj := ready[i].event.State == "finalize", ready[j].event.State == "finalize"
@@ -526,6 +596,10 @@ func (c roundConfig) waitAny(timeout time.Duration) (roundEvent, error) {
 			return *attention, nil
 		}
 		if !active {
+			if !refreshed {
+				refresh = time.Time{}
+				continue
+			}
 			return roundEvent{Project: c.project, State: "idle"}, nil
 		}
 		delay := time.Until(deadline)
@@ -557,13 +631,15 @@ func (c roundConfig) finalize(r nativeRound, o result) error {
 	}
 	for src, suffix := range map[string]string{"opencode.jsonl": ".jsonl", "opencode.stderr": ".stderr", "runner.log": ".runner.log"} {
 		from := filepath.Join(r.StateDir, r.ID, src)
-		b, err := os.ReadFile(from)
+		dst := filepath.Join(c.runs, r.stem()+suffix)
+		srcFile, err := os.Open(from)
 		if errors.Is(err, os.ErrNotExist) && (src != "opencode.jsonl" || o.State != "completed") {
-			b = nil
-		} else if err != nil {
-			return err
+			err = atomicWrite(dst, nil)
+		} else if err == nil {
+			err = atomicCopy(dst, srcFile)
+			srcFile.Close()
 		}
-		if err := atomicWrite(filepath.Join(c.runs, r.stem()+suffix), b); err != nil {
+		if err != nil {
 			return err
 		}
 	}

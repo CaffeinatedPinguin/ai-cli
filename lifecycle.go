@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -173,6 +175,9 @@ func writeJSONAtomic(path string, value any) error {
 }
 
 func atomicWrite(path string, b []byte) error {
+	return atomicCopy(path, bytes.NewReader(b))
+}
+func atomicCopy(path string, src io.Reader) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".state-*.tmp")
 	if err != nil {
 		return err
@@ -183,7 +188,7 @@ func atomicWrite(path string, b []byte) error {
 		tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(b); err != nil {
+	if _, err := io.Copy(tmp, src); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -359,6 +364,10 @@ func readSessionID(path string) string {
 				last = id
 			}
 		}
+	}
+	if s.Err() != nil {
+		fmt.Fprintln(os.Stderr, "reading session ID:", s.Err())
+		return ""
 	}
 	return last
 }

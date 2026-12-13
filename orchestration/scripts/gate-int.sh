@@ -11,17 +11,18 @@ REPO=$2; INT=$3
 cd "$INT" || exit 2
 # Keep Git changes and changes to the unverified ledger in the same critical section.
 chaos_acquire_lock "$RUNS/.locks/integration" || exit 3
-[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "integration worktree not clean: commit or stash first"; exit 2; }
+require_clean_tree
 [ -d .task ] && { echo ".task/ exists in $INT: remove it (integration worktrees carry no task files)"; exit 2; }
 ensure_exclude "$INT"
-HEAD_SHA=$(git rev-parse --short HEAD)
+HEAD_SHA=$(git rev-parse --verify HEAD) || exit 2
 install_gate "$INT" "$REPO" int
 OUT=$(GATE_ACTOR=accept timeout "$TEST_TIMEOUT" bash .task/test.sh 2>&1); RC=$?
-rm -rf .task
+remove_gate
 printf '%s\n' "$OUT" | tail -25
 [ $RC = 124 ] && echo "TIMEOUT after ${TEST_TIMEOUT}s"
 if [ "$RC" -eq 0 ] && gate_green "$OUT"; then
-  [ "$(git rev-parse --short HEAD)" = "$HEAD_SHA" ] || { echo "INT-GATE: red $HEAD_SHA (HEAD changed)"; exit 1; }
+  [ "$(git rev-parse --verify HEAD)" = "$HEAD_SHA" ] || { echo "INT-GATE: red $HEAD_SHA (HEAD changed)"; exit 1; }
+  require_clean_tree
   clear_unverified "$INT" || exit 1
   echo "INT-GATE: green $HEAD_SHA"
 else
