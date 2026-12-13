@@ -501,7 +501,14 @@ func (c roundConfig) waitAny(timeout time.Duration) (roundEvent, error) {
 			}
 		}
 		if len(ready) > 0 {
-			sort.SliceStable(ready, func(i, j int) bool { return ready[i].outcome.FinishedAt.Before(ready[j].outcome.FinishedAt) })
+			sort.SliceStable(ready, func(i, j int) bool {
+				// Finalizing frees a slot and unblocks reviews, so it goes before a round that only waits for review.
+				fi, fj := ready[i].event.State == "finalize", ready[j].event.State == "finalize"
+				if fi != fj {
+					return fi
+				}
+				return ready[i].outcome.FinishedAt.Before(ready[j].outcome.FinishedAt)
+			})
 			got := ready[0]
 			if got.event.State == "finalize" {
 				if err := c.finalize(got.round, got.outcome); err != nil {
