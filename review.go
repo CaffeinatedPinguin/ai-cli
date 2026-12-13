@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 )
 
 type reviewRecord struct {
+	ApprovedHead string  `json:"approved_head,omitempty"`
 	Timestamp    string  `json:"ts"`
 	Task         string  `json:"task"`
 	Round        int     `json:"round"`
@@ -154,8 +156,37 @@ func recordReview(args []string) error {
 	if err != nil {
 		return err
 	}
-	if seen[stem] && os.Getenv("LOGREC_ALLOW_DUP") != "1" {
+	if _, ok := seen[stem]; ok && os.Getenv("LOGREC_ALLOW_DUP") != "1" {
 		return errors.New("duplicate review")
+	}
+	if r.Verdict == "accepted" || (r.Verdict == "changes" && fixes > 0 && pass) {
+		round, err := c.readRound(stem)
+		if err != nil {
+			return err
+		}
+		fields, err := roundStateFields(filepath.Join(c.runs, stem+".state"))
+		if err != nil || fields[0] != "done" || fields[3] != round.Project {
+			return errors.New("round is not finalized")
+		}
+		if fields[1] != "0" && r.Filter != "pass(verified-exit-"+fields[1]+")" {
+			return errors.New("record the exact manual verification result")
+		}
+		spec, err := os.ReadFile(filepath.Join(round.Worktree, ".task", "spec.md"))
+		if err != nil || (round.SpecSHA != "" && fmt.Sprintf("%x", sha256.Sum256(spec)) != round.SpecSHA) {
+			return errors.New("spec changed since launch")
+		}
+		head, err := cleanHead(round.Worktree)
+		if err != nil {
+			return err
+		}
+		filtered, err := os.ReadFile(filepath.Join(c.runs, stem+".filtered"))
+		if err != nil || strings.TrimSpace(string(filtered)) != head {
+			return errors.New("run filter.sh on the exact commit before review")
+		}
+		if fixes == 0 && round.Head != "" && head != round.Head {
+			return errors.New("HEAD changed since finalization; review the orchestrator fix explicitly")
+		}
+		r.ApprovedHead = head
 	}
 	line, err := json.Marshal(r)
 	if err != nil {
@@ -174,5 +205,37 @@ func recordReview(args []string) error {
 		return closeErr
 	}
 	fmt.Println(string(line))
+	return nil
+}
+
+// The integration script merges this immutable commit, never a moving branch.
+func approvedHead(args []string) error {
+	if len(args) != 3 || os.Getenv("ORCH_DATA") == "" {
+		return errors.New("expected project repo round")
+	}
+	c := roundConfig{runs: filepath.Join(nativePath(os.Getenv("ORCH_DATA")), "runs")}
+	stem := args[2]
+	if !roundName.MatchString(stem) {
+		return errors.New("invalid round")
+	}
+	r, err := c.readRound(stem)
+	if err != nil {
+		return err
+	}
+	if r.Project != args[0] || r.Repo != args[1] || r.Explorer {
+		return errors.New("round identity mismatch")
+	}
+	seen, err := c.reviewed()
+	if err != nil {
+		return err
+	}
+	head, err := cleanHead(r.Worktree)
+	if err != nil {
+		return err
+	}
+	if seen[stem] != head {
+		return errors.New("no matching reviewed commit; filter and review this HEAD first")
+	}
+	fmt.Println(head)
 	return nil
 }

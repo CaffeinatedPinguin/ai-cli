@@ -82,6 +82,8 @@ func run(args []string) error {
 		return status(args[1:], true)
 	case "kill":
 		return killJob(args[1:])
+	case "internal-approved":
+		return approvedHead(args[1:])
 	case "internal-review":
 		return recordReview(args[1:])
 	case "internal-run":

@@ -81,7 +81,7 @@ Optional `specs/<project>/common/project.env` accepts static `NAME=value` lines 
 
 ```text
 chaos round launch --project <name> --task <id> --round <n> --repo <repo> \
-  [--model provider/model#variant] [--opencode <path>] [--data <dir>] [--tools <dir>] [--state <dir>]
+  [--spec-version <n>] [--model provider/model#variant] [--opencode <path>] [--data <dir>] [--tools <dir>] [--state <dir>]
 ```
 
 `launch` reserves the round under an admission lock, prepares the worktree and starts a normal job
@@ -91,6 +91,10 @@ through `start --format id`. It prints one JSON round event.
   the newest `specs/<project>/<task>.v<N>.md`, lints the allowed and forbidden path sections, and
   copies the spec, optional `common/context.md` and optional `specs/<project>/ref/<task>/` tree into
   `.task/`.
+- For a wider scope, write a new versioned spec and pass `--spec-version 2` on the next launch.
+  Omitting this flag selects the newest file on the first round and keeps the previous copy on resume.
+  A newer selection must pass lint. Earlier versions and conflicting retries are rejected.
+  The round JSON stores the version and SHA-256. Keep old source files for audit.
 - Round N > 1 requires round N-1 to be finalized (`done`) and continues its `sessionID` in the same
   worktree. A missing session in the previous job's `result.json` stops launch. Inspect the
   previous job or start a separate task. Previous reports are archived in `runs/` before launch.
@@ -165,14 +169,28 @@ task can start.
 ## Locks and limits
 
 - `runs/.locks/admission` protects slot reservation. A per-round `launch-<stem>` lock protects
-  preparation and start. Both starting and running rounds occupy slots.
+  preparation and start. A confirmed completed, failed or cancelled job frees its slot even
+  before finalization. This includes explorers. Starting, unknown, lost and legacy rounds without
+  proof of exit still occupy slots. Always finalize with `wait-any` before resuming the same task.
 - Running rounds are counted per project; at `MAX_PARALLEL` a launch fails with `WAVE FULL`.
 - An orphaned lock directory must be inspected and removed by hand.
 
 ## Acceptance and integration
 
-- The filter requires a clean worktree, a successful latest round and a new nonempty report.
+- The filter normally requires a clean worktree, a successful latest round and a new nonempty report.
   Both paths of a rename are checked. Failed work may still have a WIP snapshot for inspection.
+- If an ordinary positive exit follows completed work, inspect the cause first. For an independent
+  fresh check run `bash "$S/filter.sh" <project> <task> <repo> --verify-failed`. Timeout, cancellation,
+  missing results and unconfirmed exits remain blocked. Review the diff and record the exact
+  `pass(verified-exit-N)` marker. The original process result stays failed.
+- Finalization checks the worktree after committing and records its HEAD. Untracked pnpm stores
+  are excluded locally. Staged store changes block finalization and require inspection.
+- A successful filter leaves `runs/<stem>.filtered` with the checked SHA. Review that exact commit.
+  Run the filter again after any orchestrator fix. For a reviewed fix use `changes` with a positive
+  fix count and a passing filter. Only record this combination when the fix is ready to integrate.
+  Integration of recorded rounds requires a matching `approved_head` in the latest review and
+  merges by SHA. Keep the task worktree until integration. Standalone branches without round
+  metadata still use the branch tip. Finish existing waves before upgrading scripts and CLI together.
 - Only a passing filter with zero orchestrator fixes can be recorded as accepted. Usage totals
   count step_finish events. Malformed history is reported with its line number.
 - Cache hits do not consume the two full worker runs. Set `GATE_CONTEXT` consistently to a

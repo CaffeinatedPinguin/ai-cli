@@ -23,7 +23,7 @@ gate_key() {
   rm -f "$idx"
   [ -n "$tree" ] || return 1
   {
-    echo "gate-v3 $tree $MODE ${GATE_PROJECT:-} ${GATE_CONTEXT:-}"
+    echo "gate-v4 $MODE ${GATE_PROJECT:-} ${GATE_CONTEXT:-} ${GATES:-}"
     cat "$T/test.sh" || return 1
     cat "$T/gate.sh" "$T/spec.md" 2>/dev/null
     # Files the gate sources from the project (dispatchers, shared cores). Logs and notes do not count.
@@ -33,9 +33,9 @@ gate_key() {
       read -r -a gate_deps <<< "${GATE_DEPS:-}"
     fi
     for d in "${gate_deps[@]}"; do
-      [ -e "$d" ] && find "$d" -type f \( -name '*.sh' -o -name '*.mjs' -o -name '*.js' -o -name '*.env' \) -print0
-    done | sort -z | xargs -0 -r cat
-  } | sha256sum | cut -c1-32
+      [ -e "$d" ] && find "$d" -type f \( -name '*.sh' -o -name '*.cjs' -o -name '*.mjs' -o -name '*.js' -o -name '*.env' \) -print0
+    done | sort -z | xargs -0 -r sha256sum
+  } | sha256sum | cut -c1-32 | sed "s/^/$tree-/"
 }
 
 log_run() {  # log_run <rc> <seconds> <cached>
@@ -68,9 +68,12 @@ fi
 OUT=$(mktemp) || exit 1; start=$(date +%s)
 GATE_MODE=$MODE bash "$T/gate.sh" 2>&1 | tee "$OUT"; RC=${PIPESTATUS[0]}
 dur=$(( $(date +%s) - start ))
-if [ "$RC" -eq 0 ] && [ -n "$KEY" ] && [ "$(gate_key)" != "$KEY" ]; then
-  echo 'GATE-FAIL: tree or gate changed during test'
-  RC=1
+if [ "$RC" -eq 0 ] && [ -n "$KEY" ]; then
+  after=$(gate_key) || after=""
+  if [ -z "$after" ]; then echo "GATE-FAIL: cannot verify inputs"; RC=1
+  elif [ "${KEY%%-*}" != "${after%%-*}" ]; then echo "GATE-FAIL: worktree changed during test"; RC=1
+  elif [ "$after" != "$KEY" ]; then echo "GATE-FAIL: gate, spec or dependencies changed during test"; RC=1
+  fi
 fi
 if [ "$RC" -eq 0 ] && tail -1 "$OUT" | tr -d '\r' | grep -qx 'ALL-OK'; then
   if [ -n "$KEY" ] && [ -n "${GATE_CACHE:-}" ]; then

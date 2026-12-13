@@ -107,6 +107,7 @@ sprawdza je grepem.
 - Zależne zadania: kontrakt (interfejs, nazwy zmiennych, format danych) w `context.md`, wtedy
   mogą iść równolegle.
 - Równolegle max `MAX_PARALLEL` rund (`project.env`, domyślnie 8, limit obniż zgodnie z zasobami hosta). Gdy `chaos round launch` zwróci `WAVE FULL`, skorzystaj z `chaos round wait-any`.
+  Zakończony proces z potwierdzonym wynikiem zwalnia slot. Nadal odbierz wynik przez `round wait-any` przed następną rundą tego zadania.
   Uruchamiaj naraz wszystko, co jest niezależne. Rate-limit Go w eventach -> zmniejsz falę.
 - **Podział na PR planujesz przy podziale na zadania, według funkcjonalności, nie według liczby linii.**
   PR to jedna funkcjonalność: duży PR, który jest jedną spójną funkcjonalnością, zostaje cały; PR łączący
@@ -164,6 +165,11 @@ testowa (zwykle `GATE: cached` po zielonym pełnym biegu workera). Ostatnia lini
 `FILTER: fail: <powody>`.
 Fail -> sprawdź przyczynę. Awarię startu lub dostawcy diagnozuj oddzielnie i nie wliczaj jej do limitu prób poprawy kodu. Przy błędzie implementacji przekaż wynik filtra w feedbacku. Bez potwierdzonego ID sesji utwórz osobne zadanie z kontekstem.
 
+Gdy zwykły błąd procesu wystąpił po ukończeniu pracy, po diagnozie możesz uruchomić
+`bash "$S/filter.sh" <projekt> <task> <repo> --verify-failed`. To świeża kontrola bez cache.
+Timeout i anulowanie nadal blokują. Zleć review dokładnie dla SHA z filtra i przekaż do
+`logrec.sh` dosłowny wynik `pass(verified-exit-N)`. Nie zmieniaj stanu procesu ręcznie.
+
 ## 6. Review według ryzyka (tylko po `FILTER: pass`)
 - Review robi explorer ze świeżym kontekstem, nie orkiestrator ani autor zmiany. Zleca się go na
   zacommitowaną wersję: `BASE_REF_OVERRIDE=<commit> chaos round explore --project <projekt> --question <qid> --repo <repo>`.
@@ -200,6 +206,8 @@ CLI kopiuje je do worktree jako `.task/feedback.r<N+1>.md`.
    WERYFIKACJA: komenda + test regresyjny, który worker ma dodać i który łapie ten błąd
 ```
 Wszystkie uwagi z rundy w jednym pliku (także drobne — jedna runda, nie kilka). Wznowienie:
+Przy zmianie zakresu zapisz nowy spec, np. `<task>.v2.md`, i dodaj `--spec-version 2` do wznowienia.
+Bez tej flagi obowiązuje poprzedni zakres. Nie zastępuj nieudanego filtra ręcznym wpisem pass.
 `chaos round launch --round N+1` kontynuuje sesję z poprzedniej rundy. Jeśli potrzebujesz nowej sesji,
 przygotuj nowe zadanie z notatką o poprzedniej rundzie, feedbackiem i wskazaniem, które zmiany mają zostać zachowane.
 
@@ -212,10 +220,11 @@ przygotuj nowe zadanie z notatką o poprzedniej rundzie, feedbackiem i wskazanie
   licznik od nowa: najpierw worker (nowa runda w worktree zadania albo zadanie `fix-<task>`)
   z feedbackiem naprowadzającym; sam dopiero po 2 nieudanych rundach i tylko maleńką poprawkę.
 - Wyjątek od „tylko maleńka poprawka”: sekrety/dane wrażliwe — zawsze sam, od razu.
-- Każda własna poprawka poza sekretami: commit `fix(<task>): ... [orchestrator]`, review explorerem na tym commicie
+- Każda własna poprawka poza sekretami: commit `fix(<task>): ... [orchestrator]`, ponowny filtr i review explorerem na tym commicie
   (`BASE_REF_OVERRIDE=<fix commit>`) z nowym `qid` (`<task>-r<N>-orch`), potem `REVIEW.md` i jeden wpis
   `logrec.sh` na rundę z `verdict=changes` i `orchestrator_fixes=<liczba>` (przy poprawkach `accepted` jest odrzucane);
-  własna poprawka nie tworzy nowej rundy.
+  własna poprawka nie tworzy nowej rundy. Pozytywny filtr z `changes` i dodatnią liczbą własnych poprawek
+  zatwierdza SHA do integracji. Użyj tego po udanym review poprawki. Zachowaj worktree do integracji.
 
 ## 9. Integracja
 - Używaj czystego worktree integracyjnego bez `.task/`, `.opencode/` i nieśledzonych plików. Po błędzie workera konfliktów sprawdź pozostawione zmiany przed wznowieniem.

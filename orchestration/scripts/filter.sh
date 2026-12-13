@@ -5,24 +5,28 @@ set -uo pipefail
 . "$(dirname "$0")/_common.sh" "$1"
 TASK=$2; REPO=$3; WT=$ROOT/_wt/$REPO-$TASK
 # A cancelled or unfinished round has no WIP snapshot to filter.
-latest=0
-for file in "$RUNS/$TASK".r*.state; do
-  suffix=${file#"$RUNS/$TASK.r"}
-  [[ $suffix =~ ^([1-9][0-9]*)\.state$ ]] || continue
-  if (( BASH_REMATCH[1] > latest )); then latest=${BASH_REMATCH[1]}; fi
-done
-read -r phase code _ owner < "$RUNS/$TASK.r$latest.state" || { echo "FILTER: fail: unreadable-round-state"; exit 1; }
+stem=$(latest_round "$TASK")
+receipt="$RUNS/$stem.filtered"
+rm -f -- "$receipt" || exit 1
+read -r phase code _ owner < "$RUNS/$stem.state" || { echo "FILTER: fail: unreadable-round-state"; exit 1; }
 [ "$owner" = "$PROJECT" ] || { echo "FILTER: fail: wrong-project"; exit 1; }
 case "$phase:$code" in
   done:0) ;;
   done:124) echo "FILTER: fail: round-timeout"; exit 1;;
   done:130) echo "FILTER: fail: round-cancelled"; exit 1;;
-  done:*) echo "FILTER: fail: round-failed-$code"; exit 1;;
+  done:*)
+    if [[ ${4:-} != --verify-failed || ! $code =~ ^[1-9][0-9]*$ ]]; then
+      echo "FILTER: fail: round-failed-$code"; exit 1
+    fi
+    echo "Manual verification of failed run (exit $code)"
+    export GATE_FRESH=1;;
   *) echo "FILTER: fail: round-unfinished"; exit 1;;
 esac
 cd "$WT" || exit 2
 BASE=$(cat .task/base) || { echo "FILTER: fail: missing-base"; exit 1; }
 FAIL=()
+head=$(git rev-parse --verify HEAD) || exit 1
+echo "Review commit: $head"
 status=$(git status --porcelain --untracked-files=all) && [ -z "$status" ] || { echo "FILTER: fail: dirty-worktree"; exit 1; }
 git diff --quiet "$BASE" HEAD --; DIFF_RC=$?
 [ "$DIFF_RC" -le 1 ] || { echo "FILTER: fail: git-diff-error"; exit 1; }
@@ -78,4 +82,9 @@ printf '%s\n' "$OUT" | tail -25
 [ $RC = 124 ] && FAIL+=(tests-timeout)
 [ "$RC" -eq 0 ] && gate_green "$OUT" || FAIL+=(tests-red)
 
-if [ ${#FAIL[@]} = 0 ]; then echo "FILTER: pass"; else echo "FILTER: fail: ${FAIL[*]}"; exit 1; fi
+status=$(git status --porcelain --untracked-files=all) && [ -z "$status" ] || FAIL+=(dirty-worktree)
+[ "$(git rev-parse --verify HEAD)" = "$head" ] || FAIL+=(head-changed)
+[ "$(latest_round "$TASK")" = "$stem" ] || FAIL+=(round-changed)
+if [ "${#FAIL[@]}" -ne 0 ]; then echo "FILTER: fail: ${FAIL[*]}"; exit 1; fi
+printf '%s\n' "$head" > "$receipt" || exit 1
+if [ "$code" = 0 ]; then echo "FILTER: pass"; else echo "FILTER: pass(verified-exit-$code)"; fi

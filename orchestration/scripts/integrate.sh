@@ -26,7 +26,15 @@ EXTRA=$ROOT/ai-cli/agents/opencode/worker-extra.md
 [ -f "$W" ] || { echo "missing shared worker profile $W" >&2; exit 3; }
 [ -f "$EXTRA" ] || { echo "missing ai-cli worker addition $EXTRA" >&2; exit 3; }
 
-git merge --squash "task/$TASK" >/dev/null 2>&1; MERGE_RC=$?
+target=$(git rev-parse --verify "refs/heads/task/$TASK^{commit}") || exit 1
+stem=$(latest_round "$TASK")
+if [ "$stem" != "$TASK.r0" ]; then
+  read -r phase _ _ owner < "$RUNS/$stem.state" || exit 1
+  [[ $phase == done && $owner == "$PROJECT" ]] || { echo "round not finalized for this project"; exit 1; }
+  approved=$("${CHAOS_BIN:-chaos}" internal-approved "$PROJECT" "$REPO" "$stem") || exit 1
+  [ "$target" = "$approved" ] || { echo "task branch differs from reviewed commit"; exit 1; }
+fi
+git merge --squash "$target" >/dev/null 2>&1; MERGE_RC=$?
 paths=$(mktemp) || exit 1
 trap 'rm -f "$paths"; chaos_release_lock' EXIT
 git diff --name-only --diff-filter=U -z > "$paths" || exit 1
@@ -44,7 +52,9 @@ if [ "${#conflicts[@]}" -gt 0 ]; then
   mkdir .opencode .opencode/agents || exit 3
   { cat "$W" && printf '\n\n' && cat "$EXTRA"; } | sed "s/timeout 900 bash/timeout $TEST_TIMEOUT bash/g" > .opencode/agents/worker.md || exit 3
   install_gate "$INT" "$REPO" "merge-$TASK"
-  cp "$(latest_spec "$TASK")" ".task/spec-$TASK.md" || exit 3
+  spec="$ROOT/_wt/$REPO-$TASK/.task/spec.md"
+  [ -f "$RUNS/$stem.state" ] || spec=$(latest_spec "$TASK")
+  cp "$spec" ".task/spec-$TASK.md" || exit 3
   {
     echo "# merge task/$TASK"
     echo "## Cel"
