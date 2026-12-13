@@ -231,18 +231,38 @@ func copyRoundFile(src, dst string, optional bool) error {
 	return atomicWrite(dst, b)
 }
 
+// renderWorker keeps permissions and agent settings in the shared profile.
+// The ai-cli file is appended only after its frontmatter as plain prompt text.
+func renderWorker(root string) ([]byte, error) {
+	basePath := filepath.Join(root, "ai", "agents", "opencode", "worker.md")
+	addonPath := filepath.Join(root, "ai-cli", "agents", "opencode", "worker-extra.md")
+	base, err := os.ReadFile(basePath)
+	if err != nil {
+		return nil, fmt.Errorf("shared worker profile %s: %w", basePath, err)
+	}
+	addon, err := os.ReadFile(addonPath)
+	if err != nil {
+		return nil, fmt.Errorf("ai-cli worker addition %s: %w", addonPath, err)
+	}
+	text := strings.ReplaceAll(string(base), "\r\n", "\n")
+	if !strings.HasPrefix(text, "---\n") || !strings.Contains(text[4:], "\n---\n") {
+		return nil, fmt.Errorf("shared worker profile %s has invalid frontmatter", basePath)
+	}
+	return append(append(base, []byte("\n\n")...), addon...), nil
+}
+
 func (c roundConfig) prepare(r *nativeRound) error {
 	common := filepath.Join(c.specs, "common")
 	gate := filepath.Join(common, "test-"+r.Repo+".sh")
 	if _, err := os.Stat(gate); errors.Is(err, os.ErrNotExist) {
 		gate = filepath.Join(common, "test.sh")
 	}
-	worker := filepath.Join(common, "worker.md")
-	if _, err := os.Stat(worker); errors.Is(err, os.ErrNotExist) {
-		worker = filepath.Join(filepath.Dir(c.tools), "agents", "opencode", "worker.md")
+	worker, err := renderWorker(c.root)
+	if err != nil {
+		return err
 	}
 	wrapper := filepath.Join(c.tools, "scripts", "gate-run.sh")
-	for _, p := range []string{gate, worker, wrapper} {
+	for _, p := range []string{gate, wrapper} {
 		st, err := os.Stat(p)
 		if err != nil || !st.Mode().IsRegular() {
 			return fmt.Errorf("required file missing: %s", p)
@@ -320,7 +340,10 @@ func (c roundConfig) prepare(r *nativeRound) error {
 			return fmt.Errorf("orchestration path must be ignored: %s", f)
 		}
 	}
-	for from, to := range map[string]string{worker: filepath.Join(agents, "worker.md"), gate: filepath.Join(d, "gate.sh"), wrapper: filepath.Join(d, "test.sh")} {
+	if err := atomicWrite(filepath.Join(agents, "worker.md"), worker); err != nil {
+		return err
+	}
+	for from, to := range map[string]string{gate: filepath.Join(d, "gate.sh"), wrapper: filepath.Join(d, "test.sh")} {
 		if err := copyRoundFile(from, to, false); err != nil {
 			return err
 		}

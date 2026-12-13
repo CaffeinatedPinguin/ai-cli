@@ -56,7 +56,7 @@ CLI tworzy worktree zadania w `$ROOT/_wt/<repo>-<task_id>`, obok repozytoriów r
 Na Windowsie uruchamiaj skrypty w Git Bash. Chaos CLI działa również z PowerShella.
 
 ## 0. Preflight (raz na repo / po zmianie configu)
-- Potwierdź profile `worker` i `explorer` z `mode: primary` lub `all` w plikach agentów. Jeżeli dana wersja oferuje `opencode agent list`, możesz użyć tej komendy. Profile dla worktree pochodzą z `agents/opencode/` lub `specs/<projekt>/common/worker.md`.
+- Potwierdź profile `worker` i `explorer` z `mode: primary` lub `all`. Worker pochodzi ze wspólnego `../ai/agents/opencode/worker.md` oraz wymaganego dodatku tekstowego `../ai-cli/agents/opencode/worker-extra.md`.
 - Sprawdź dostępne modele przez `opencode models`. Alternatywny model ustaw przez `--model`.
 - `git config core.longpaths` = true; `core.autocrlf` spójne.
 - Exclude `.task/` i `.opencode/` sprawdza `chaos round launch` przez `git check-ignore` i przerywa, gdy nie działa.
