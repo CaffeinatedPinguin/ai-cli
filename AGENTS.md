@@ -36,6 +36,8 @@ Domain: ../ai/domains/devops/AGENTS.md (generic rules; this file adds only local
 
 ## Never
 
+- Use a built-in subagent of the client (Claude subagent, `Agent`/`Task`, `Explore`, `Plan`, `fork`) for any
+  orchestration work; all agents run only as OpenCode through `chaos round …` (`docs/rounds.md`)
 - Commit `probe-state/`, `prompt.txt`, `bin/`, `chaos` or `chaos.exe` (ignored by `.gitignore`)
 - Put secrets or private data in prompts or committed state
 - Push to `main` or merge without a green `ci-required`
