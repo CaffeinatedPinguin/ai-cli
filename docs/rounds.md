@@ -3,6 +3,14 @@
 This page owns the `round` commands and the layout they expect. `start`, `status`, `wait`, `wait-any`
 and `kill` are described in [usage](usage.md).
 
+## Only OpenCode through Chaos CLI
+
+Every agent in a round runs through OpenCode started by this CLI: workers (`round launch`),
+explorers, audits and reviews (`round explore`), and the waiting for them (`round wait`, `round
+wait-any`). Built-in subagents of the orchestrating client (a Claude subagent, `Agent`/`Task`,
+`Explore`, `Plan`, `fork`, and similar) are forbidden for any part of the process, with no
+exception. A full wave is handled by waiting, never by a built-in subagent.
+
 ## Setup
 
 Use the [opencode-delegate skill](../skills/opencode-delegate/SKILL.md). If your client loads a copy
