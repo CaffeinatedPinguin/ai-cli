@@ -6,3 +6,12 @@ set -euo pipefail
 go vet ./...
 go test -timeout 5m ./...
 go build ./...
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+go build -o "$fixture/chaos" .
+# A Windows exec.Command worker needs a native executable. The fixture
+# shell worker runs on Linux, while Git Bash covers integration directly.
+case "$(uname -s)" in
+  MINGW*|MSYS*) CHAOS_BIN="" bash scripts/rounds-test.sh ;;
+  *) CHAOS_BIN="$fixture/chaos" bash scripts/rounds-test.sh ;;
+esac

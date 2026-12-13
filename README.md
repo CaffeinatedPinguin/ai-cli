@@ -15,7 +15,7 @@
 - `status`, `wait` and `wait-any` read local state only; no server and no background daemon.
 - `kill` cancels one round through its runner and waits for confirmation (`cancelled`, exit code 130).
 - `--session` continues an OpenCode session; `--key` makes a repeated start idempotent.
-- `round launch|explore|status|wait-any|kill-round` work on an existing orchestrator data directory and prepare Git worktrees.
+- `round launch|explore|status|doctor|wait-any|kill-round` work on an existing orchestrator data directory and prepare Git worktrees.
 - Windows (no console window, `taskkill /t /f`) and Linux (process-group signal) with no third-party Go dependencies.
 
 ## Requirements

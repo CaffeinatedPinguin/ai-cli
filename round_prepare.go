@@ -326,7 +326,21 @@ func (c roundConfig) prepare(r *nativeRound) error {
 		if err := validateRoundWorktree(*r); err != nil {
 			return err
 		}
-		r.Session = readSessionID(filepath.Join(c.runs, previous+".jsonl"))
+		prev, err := c.readRound(previous)
+		if err != nil {
+			return err
+		}
+		if prev.Project != c.project || prev.Repo != r.Repo || prev.Explorer || prev.ID == "" || !sameFile(prev.Worktree, r.Worktree) {
+			return errors.New("previous round identity mismatch")
+		}
+		outcome, done, err := readOutcome(prev.StateDir, prev.ID)
+		if err != nil {
+			return err
+		}
+		if !done || strings.TrimSpace(outcome.Session) == "" {
+			return errors.New("previous round has no confirmed session; inspect its result or launch a new task")
+		}
+		r.Session = outcome.Session
 	}
 	agents := filepath.Join(r.Worktree, ".opencode", "agents")
 	if err := os.MkdirAll(agents, 0700); err != nil {
@@ -340,6 +354,7 @@ func (c roundConfig) prepare(r *nativeRound) error {
 			return fmt.Errorf("orchestration path must be ignored: %s", f)
 		}
 	}
+	worker = []byte(strings.ReplaceAll(string(worker), "timeout 900 bash .task/test.sh", fmt.Sprintf("timeout %d bash .task/test.sh", c.testTimeout)))
 	if err := atomicWrite(filepath.Join(agents, "worker.md"), worker); err != nil {
 		return err
 	}
@@ -380,6 +395,26 @@ func (c roundConfig) prepare(r *nativeRound) error {
 	}
 	prompt += fmt.Sprintf("\n[ctx] date=%s tool=opencode model=%s role=worker task=%s round=%d spec=%s branch=task/%s\n",
 		time.Now().Format(time.DateOnly), r.Model, r.Task, r.Number, checksum, r.Task)
+	// Keep the previous report for diagnostics, outside the acceptance path.
+	report := filepath.Join(d, "report.md")
+	if info, err := os.Lstat(report); err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("unexpected report file type")
+		}
+		archive, err := os.CreateTemp(c.runs, r.stem()+".prior-report-*.md")
+		if err != nil {
+			return err
+		}
+		archive.Close()
+		if err := copyRoundFile(report, archive.Name(), false); err != nil {
+			return err
+		}
+		if err := os.Remove(report); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return atomicWrite(r.Prompt, []byte(prompt))
 }
 

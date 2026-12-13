@@ -13,21 +13,9 @@ T=$(cd "$(dirname "$0")" && pwd); W=$(dirname "$T")
 MODE=full; [ "${1:-}" = fast ] && MODE=fast
 [ -f "$T/gate.sh" ] || { echo "GATE-FAIL: missing .task/gate.sh"; exit 1; }
 
-# The worker may run the full gate at most twice per round. Acceptance gates (filter.sh, gate-int.sh,
-# integrate.sh, commit-if-green.sh) set GATE_ACTOR=accept and are not limited. chaos round launch resets the counter.
-if [ "$MODE" = full ] && [ "${GATE_ACTOR:-worker}" = worker ]; then
-  CNT="$T/full.count"
-  n=$(cat "$CNT" 2>/dev/null || echo 0); n=${n:-0}; n=$((n + 1))
-  if [ "$n" -gt 2 ]; then
-    echo "GATE: full limit 2 reached in this round; use .task/test.sh fast and finish the report"
-    exit 4
-  fi
-  printf '%s\n' "$n" > "$CNT"
-fi
-
 gate_key() {
   local idx tree
-  idx=$(mktemp); rm -f "$idx"
+  idx=$(mktemp) || return 1; rm -f "$idx"
   # Start from the real index so unchanged files are not hashed again; never touch the real index.
   cp "$(git -C "$W" rev-parse --path-format=absolute --git-path index)" "$idx" 2>/dev/null \
     || GIT_INDEX_FILE=$idx git -C "$W" read-tree HEAD
@@ -35,7 +23,8 @@ gate_key() {
   rm -f "$idx"
   [ -n "$tree" ] || return 1
   {
-    echo "gate-v2 $tree $MODE"
+    echo "gate-v3 $tree $MODE ${GATE_PROJECT:-} ${GATE_CONTEXT:-}"
+    cat "$T/test.sh" || return 1
     cat "$T/gate.sh" "$T/spec.md" 2>/dev/null
     # Files the gate sources from the project (dispatchers, shared cores). Logs and notes do not count.
     if [ -n "${GATE_DEPS_PATHS:-}" ]; then
@@ -64,7 +53,19 @@ if [ -n "$KEY" ] && [ -n "${GATE_CACHE:-}" ] && [ -z "${GATE_FRESH:-}" ] && [ -f
   exit 0
 fi
 
-OUT=$(mktemp); start=$(date +%s)
+# The worker may run the full gate at most twice per round. Acceptance gates (filter.sh, gate-int.sh,
+# integrate.sh, commit-if-green.sh) set GATE_ACTOR=accept and are not limited. chaos round launch resets the counter.
+if [ "$MODE" = full ] && [ "${GATE_ACTOR:-worker}" = worker ]; then
+  CNT="$T/full.count"
+  n=$(cat "$CNT" 2>/dev/null || echo 0); n=${n:-0}; n=$((n + 1))
+  if [ "$n" -gt 2 ]; then
+    echo "GATE: full limit 2 reached in this round; use .task/test.sh fast and finish the report"
+    exit 4
+  fi
+  printf '%s\n' "$n" > "$CNT"
+fi
+
+OUT=$(mktemp) || exit 1; start=$(date +%s)
 GATE_MODE=$MODE bash "$T/gate.sh" 2>&1 | tee "$OUT"; RC=${PIPESTATUS[0]}
 dur=$(( $(date +%s) - start ))
 if [ "$RC" -eq 0 ] && [ -n "$KEY" ] && [ "$(gate_key)" != "$KEY" ]; then
@@ -73,7 +74,9 @@ if [ "$RC" -eq 0 ] && [ -n "$KEY" ] && [ "$(gate_key)" != "$KEY" ]; then
 fi
 if [ "$RC" -eq 0 ] && tail -1 "$OUT" | tr -d '\r' | grep -qx 'ALL-OK'; then
   if [ -n "$KEY" ] && [ -n "${GATE_CACHE:-}" ]; then
-    mkdir -p "$GATE_CACHE" && tail -25 "$OUT" > "$OK"
+    if mkdir -p "$GATE_CACHE" && tmp=$(mktemp "$OK.XXXXXX"); then
+      tail -25 "$OUT" > "$tmp" && mv -f "$tmp" "$OK" || rm -f "$tmp"
+    fi
   fi
 else
   [ "$RC" = 0 ] && RC=1

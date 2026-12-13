@@ -26,6 +26,9 @@ chaos round wait-any --project demo --timeout 40m
 bash "$CHAOS_TOOLS/scripts/filter.sh" demo first app
 ```
 
+Use the CLI from this checkout with its scripts. The review wrapper `logrec.sh` uses
+`chaos` on PATH or the executable selected by `CHAOS_BIN`. Rebuild when changing Go code.
+
 Edit `orchestration/scripts/` directly to maintain gates, filters, logging and integration without
 rebuilding the binary. Keep local specs, gates, worktrees, state and logs out of the tools checkout.
 
@@ -81,7 +84,8 @@ through `start --format id`. It prints one JSON round event.
   copies the spec, optional `common/context.md` and optional `specs/<project>/ref/<task>/` tree into
   `.task/`.
 - Round N > 1 requires round N-1 to be finalized (`done`) and continues its `sessionID` in the same
-  worktree.
+  worktree. A missing session in the previous job's `result.json` stops launch. Inspect the
+  previous job or start a separate task. Previous reports are archived in `runs/` before launch.
 - The model defaults to `opencode-go/deepseek-v4.1-flash`, with `#<VARIANT_OVERRIDE>` (`high` by
   default) appended when the value has no variant.
 - The job runs as agent `worker`, with title `<task>-r<N>` and idempotency key
@@ -93,7 +97,8 @@ Required tooling: `specs/<project>/common/test-<repo>.sh` or `common/test.sh`,
 `<ROOT>/ai/agents/opencode/worker.md`, `<ROOT>/ai-cli/agents/opencode/worker-extra.md`,
 and `<tools>/scripts/gate-run.sh`. The worker profile and ai-cli addition must be
 present beside the target repository. The addition can be empty; its text is
-appended after the shared profile without changing its permissions. Both files
+appended after the shared profile. The generated copy substitutes the configured number of
+seconds in the exact `timeout 900 bash .task/test.sh` command and permission. Both files
 are read again for each round, including resumed worktrees. Project-specific
 worker profiles are not used.
 
@@ -120,13 +125,17 @@ clean, and the answer is a non-empty regular file; the result goes to `runs/<qid
 existing answer or a dirty worktree is not overwritten. The explorer worktree is saved for
 inspection.
 
-## round status, wait-any and kill-round
+## round status, doctor, wait-any and kill-round
 
+- `chaos round doctor --project <name>` lists visible locks, incomplete launches and rounds
+  needing attention as a JSON array. Locks may be live or shared between projects. Verify the
+  owner and runner before any manual cleanup. Retry an interrupted launch with identical options.
 - `round status` prints one JSON event per recorded round of the project, including
   `review_recorded` from `runs/log.jsonl`.
 - `round wait-any` waits for one round that can be finalized or is ready for review and finalizes it.
   The default timeout is 40 minutes; on expiry it returns `heartbeat`, and `idle` when no round is
-  active.
+  active. Pending jobs are polled every 500 ms. New rounds are discovered on a full refresh every
+  10 seconds and before returning a ready result or idle.
 - `round kill-round` maps `--task`/`--round` or `--question` to the recorded job ID and runs the
   normal `kill`.
 
@@ -140,12 +149,28 @@ Finalization takes a per-job commit lock, copies `opencode.jsonl`, `opencode.std
   dirty, it stops and asks for an inspection instead of committing again;
 - for an explorer round, publishes the answer as described above.
 
-The round state `runs/<stem>.state` is a single line: `running <pid> <created-unix> <project>` or
+The round state `runs/<stem>.state` is a single line: `starting <pid> <created-unix> <project>`,
+`running <pid> <created-unix> <project>` or
 `done <exit-code> <seconds> <project>`. A round must be finalized before the next round of the same
 task can start.
 
 ## Locks and limits
 
-- `runs/.locks/admission` serializes launches so two clients cannot reserve the same round.
+- `runs/.locks/admission` protects slot reservation. A per-round `launch-<stem>` lock protects
+  preparation and start. Both starting and running rounds occupy slots.
 - Running rounds are counted per project; at `MAX_PARALLEL` a launch fails with `WAVE FULL`.
 - An orphaned lock directory must be inspected and removed by hand.
+
+## Acceptance and integration
+
+- The filter requires a clean worktree, a successful latest round and a new nonempty report.
+  Both paths of a rename are checked. Failed work may still have a WIP snapshot for inspection.
+- Only a passing filter with zero orchestrator fixes can be recorded as accepted. Usage totals
+  count step_finish events. Malformed history is reported with its line number.
+- Cache hits do not consume the two full worker runs. Set `GATE_CONTEXT` consistently to a
+  toolchain or environment identifier when those affect tests. Use `GATE_FRESH=1` to rerun.
+- Use an integration worktree without pre-existing `.task` or `.opencode` directories.
+  Untracked non-ignored files block integration and its final gate. Ignored build products
+  can still affect tests. Use a fresh checkout for tests that require complete isolation.
+- Failed conflict resolution leaves the worktree for inspection. Check the index, conflicting
+  paths and temporary files before continuing. Binary and delete conflicts require manual review.

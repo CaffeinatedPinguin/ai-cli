@@ -16,7 +16,10 @@ case "$COMMIT_MSG" in wip*|*"merge task/"*) echo "COMMIT_MSG must describe the c
 cd "$INT" || exit 2
 # Keep Git changes and changes to the unverified ledger in the same critical section.
 chaos_acquire_lock "$RUNS/.locks/integration" || exit 3
-[ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "integration worktree not clean"; exit 2; }
+require_clean_tree
+for path in .task .opencode; do
+  if [ -e "$path" ] || [ -L "$path" ]; then echo "inspect existing $path before integration"; exit 2; fi
+done
 ensure_exclude "$INT"
 W=$ROOT/ai/agents/opencode/worker.md
 EXTRA=$ROOT/ai-cli/agents/opencode/worker-extra.md
@@ -24,48 +27,78 @@ EXTRA=$ROOT/ai-cli/agents/opencode/worker-extra.md
 [ -f "$EXTRA" ] || { echo "missing ai-cli worker addition $EXTRA" >&2; exit 3; }
 
 git merge --squash "task/$TASK" >/dev/null 2>&1; MERGE_RC=$?
-CONF=$(git diff --name-only --diff-filter=U)
-if [ "$MERGE_RC" -ne 0 ] && [ -z "$CONF" ]; then echo "MERGE FAILED: task/$TASK"; exit 1; fi
-if [ -n "$CONF" ]; then
-  echo "== conflicts"; printf '%s\n' "$CONF" | sed 's/^/  /'
-  if printf '%s\n' "$CONF" | grep -qE '(^|/)secrets/|\.sops\.|\.env$|\.env\.'; then
-    echo "SECRET CONFLICT: resolve it yourself"; exit 5
-  fi
-  mkdir -p .task .opencode/agents
-  { cat "$W" && printf '\n\n' && cat "$EXTRA"; } > .opencode/agents/worker.md || exit 3
+paths=$(mktemp) || exit 1
+trap 'rm -f "$paths"; chaos_release_lock' EXIT
+git diff --name-only --diff-filter=U -z > "$paths" || exit 1
+mapfile -d '' -t conflicts < "$paths"
+if [ "$MERGE_RC" -ne 0 ] && [ "${#conflicts[@]}" -eq 0 ]; then echo "MERGE FAILED: task/$TASK"; exit 1; fi
+if [ "${#conflicts[@]}" -gt 0 ]; then
+  printf 'conflict: %q\n' "${conflicts[@]}"
+  for file in "${conflicts[@]}"; do
+    case "$file" in
+      secrets/*|*/secrets/*|*.sops.*|*.env|*.env.*) echo "SECRET CONFLICT: resolve it yourself"; exit 5;;
+    esac
+    [ -f "$file" ] && [ ! -L "$file" ] && grep -q '^<<<<<<<' -- "$file" || { echo "manual resolution required"; exit 6; }
+  done
+  index_before=$(git ls-files --stage -z | sha256sum) || exit 1
+  mkdir .opencode .opencode/agents || exit 3
+  { cat "$W" && printf '\n\n' && cat "$EXTRA"; } | sed "s/timeout 900 bash/timeout $TEST_TIMEOUT bash/g" > .opencode/agents/worker.md || exit 3
   install_gate "$INT" "$REPO" "merge-$TASK"
-  cp "$(latest_spec "$TASK")" ".task/spec-$TASK.md"
+  cp "$(latest_spec "$TASK")" ".task/spec-$TASK.md" || exit 3
   {
     echo "# merge task/$TASK"
     echo "## Cel"
     echo "Rozwiąż markery konfliktów w plikach poniżej tak, by zachować intencję obu stron."
     echo "Intencja wchodzącej strony: .task/spec-$TASK.md. Druga strona: wcześniej scalone zadania (git log)."
     echo "## Pliki dozwolone (globy)"
-    printf '%s\n' "$CONF" | sed 's/^/- /'
+    printf -- '- %s\n' "${conflicts[@]}"
     echo "## Kryteria akceptacji"
     echo "- [ ] brak markerów konfliktów; \`timeout $TEST_TIMEOUT bash .task/test.sh fast\` kończy się ALL-OK (pełna bramka idzie po fali)"
-  } > .task/spec.md
-  state_begin "merge-$TASK"
-  env -C "$INT" PWD="$INT" timeout 3600 opencode run --standalone --agent worker -m "$MODEL#$VARIANT" --format json \
+  } > .task/spec.md || exit 3
+  state_begin "merge-$TASK" || exit 3
+  env -C "$INT" PWD="$INT" timeout 3600 "${OPENCODE_BIN:-opencode}" run --standalone --agent worker -m "$MODEL#$VARIANT" --format json \
     --title "merge-$TASK" "Przeczytaj .task/spec.md i wykonaj zadanie. Zapisz .task/report.md." \
     < /dev/null > "$RUNS/merge-$TASK.jsonl" 2> "$RUNS/merge-$TASK.stderr"
-  state_end $?
-  [ -f .task/report.md ] && head -15 .task/report.md
-  rm -rf .task .opencode
-  # shellcheck disable=SC2086
-  if grep -lE '^(<<<<<<<|>>>>>>>)' $CONF 2>/dev/null; then echo "MARKERS LEFT"; exit 6; fi
+  worker_rc=$?
+  state_end "$worker_rc" || exit 3
+  [ "$worker_rc" -eq 0 ] || { echo "conflict worker failed ($worker_rc); inspect worktree"; exit 6; }
+  [ -f .task/report.md ] && [ ! -L .task/report.md ] && [ -s .task/report.md ] || { echo "missing conflict report"; exit 6; }
+  head -15 .task/report.md
+  index_after=$(git ls-files --stage -z | sha256sum) || exit 1
+  [ "$index_before" = "$index_after" ] || { echo "worker changed index"; exit 6; }
+  for file in "${conflicts[@]}"; do
+    [ -f "$file" ] && [ ! -L "$file" ] || exit 6
+    grep -E '^(<<<<<<<|=======|>>>>>>>)' -- "$file" >/dev/null
+    [ "$?" -eq 1 ] || { echo "unresolved conflict or read error"; exit 6; }
+  done
+  rm -f -- .opencode/agents/worker.md .task/spec.md ".task/spec-$TASK.md" .task/report.md .task/full.count || exit 2
+  rmdir .opencode/agents .opencode || exit 2
+  remove_gate
+  git --literal-pathspecs add -- "${conflicts[@]}" || exit 6
 fi
 
+check_merge() {
+  git diff --quiet -- || { echo "unexpected unstaged changes"; exit 6; }
+  local extra
+  extra=$(git ls-files --others --exclude-standard) || exit 6
+  [ -z "$extra" ] || { echo "unexpected untracked files"; exit 6; }
+}
+check_merge
+tree=$(git write-tree) || exit 6
 if [ "${GATE:-defer}" = now ]; then
   install_gate "$INT" "$REPO" int
   OUT=$(GATE_ACTOR=accept timeout "$TEST_TIMEOUT" bash .task/test.sh 2>&1); RC=$?; printf '%s\n' "$OUT" | tail -15
-  rm -rf .task
+  remove_gate
   [ "$RC" -eq 0 ] && gate_green "$OUT" || { echo "GATE RED: merge left uncommitted for review"; exit 1; }
-  git add -A && git commit -qm "$COMMIT_MSG" || exit 1
+  check_merge
+  [ "$(git write-tree)" = "$tree" ] || exit 6
+  git commit -qm "$COMMIT_MSG" || exit 1
   git log --oneline -1
   clear_unverified "$INT" || exit 1
 else
-  git add -A && git commit -qm "$COMMIT_MSG" || exit 1
+  check_merge
+  [ "$(git write-tree)" = "$tree" ] || exit 6
+  git commit -qm "$COMMIT_MSG" || exit 1
   git log --oneline -1
   echo "$INT $(git rev-parse HEAD)" >> "$UNVERIFIED" || exit 1
   echo "GATE DEFERRED: $(grep -c "^$INT " "$UNVERIFIED") unverified commit(s) on $INT; run gate-int.sh after the wave, before any push"

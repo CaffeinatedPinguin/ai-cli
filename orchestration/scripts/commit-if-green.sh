@@ -25,6 +25,6 @@ fi
 TMP=""
 [ -f .task/gate.env ] || { [ -d .task ] && { echo "REFUSED: .task/ without gate.env (old worktree): relaunch a round first"; exit 4; }; TMP=1; install_gate "$D" "$REPO" own; }
 OUT=$(GATE_ACTOR=accept timeout "$TEST_TIMEOUT" bash .task/test.sh 2>&1); RC=$?; printf '%s\n' "$OUT" | tail -15
-[ -n "$TMP" ] && rm -rf .task
+[ -n "$TMP" ] && remove_gate
 [ "$RC" -eq 0 ] && gate_green "$OUT" || { echo "REFUSED: gate not green"; exit 1; }
 git add -A && git commit -qm "$MSG" && git log --oneline -1

@@ -8,6 +8,7 @@ PROJECT=$1; P=$ORCH/specs/$1; RUNS=$ORCH/runs
 ROOT=$(dirname "$AI"); BASE_REF=main; TEST_TIMEOUT=900; MAX_PARALLEL=8; ROUND_TIMEOUT=3600
 # specs/<projekt>/common/project.env may set ROOT, BASE_REF, TEST_TIMEOUT, MAX_PARALLEL and ROUND_TIMEOUT only.
 [ -f "$P/common/project.env" ] && . "$P/common/project.env"
+[[ $TEST_TIMEOUT =~ ^[1-9][0-9]*$ ]] || { echo "invalid TEST_TIMEOUT"; exit 2; }
 # One-off base for a stacked task: BASE_REF_OVERRIDE=<ref> chaos round launch ...
 BASE_REF=${BASE_REF_OVERRIDE:-$BASE_REF}
 # TOOLS and AI follow the scripts, never ROOT or project.env.
@@ -42,11 +43,11 @@ gate_green() { printf '%s\n' "$1" | tail -1 | tr -d '\r' | grep -qx 'ALL-OK'; }
 # changed gate reaches the next round.
 install_gate() {
   local d=$1/.task
-  mkdir -p "$d"
-  cp "$(test_script "$2")" "$d/gate.sh"
-  cp "$TOOLS/scripts/gate-run.sh" "$d/test.sh"
-  printf 'GATE_CACHE=%q\nGATE_LOG=%q\nGATE_DEPS=%q\nGATE_PROJECT=%q\nGATE_NAME=%q\n' \
-    "$RUNS/gate-cache" "$RUNS/gates.jsonl" "$P/gates $P/common" "$PROJECT" "$3" > "$d/gate.env"
+  mkdir "$d" || exit 2
+  cp "$(test_script "$2")" "$d/gate.sh" || exit 2
+  cp "$TOOLS/scripts/gate-run.sh" "$d/test.sh" || exit 2
+  printf 'GATE_CACHE=%q\nGATE_LOG=%q\nGATE_DEPS_PATHS=%q\nGATE_PROJECT=%q\nGATE_NAME=%q\n' \
+    "$RUNS/gate-cache" "$RUNS/gates.jsonl" "$P/gates"$'\n'"$P/common" "$PROJECT" "$3" > "$d/gate.env" || exit 2
 }
 
 # Conflict worker state: runs/<name>.state holds
@@ -69,4 +70,15 @@ UNVERIFIED=$RUNS/$PROJECT.unverified
 clear_unverified() {  # clear_unverified <int-worktree>: a green gate on HEAD covers every earlier commit
   [ -f "$UNVERIFIED" ] || return 0
   grep -vF "$1 " "$UNVERIFIED" > "$UNVERIFIED.tmp"; mv "$UNVERIFIED.tmp" "$UNVERIFIED"
+}
+
+require_clean_tree() {
+  local status
+  status=$(git status --porcelain --untracked-files=all) || exit 2
+  [ -z "$status" ] || { echo "integration worktree not clean"; exit 2; }
+}
+
+remove_gate() {
+  rm -f -- .task/gate.sh .task/test.sh .task/gate.env || exit 2
+  rmdir .task || { echo "unexpected .task contents; inspect manually"; exit 2; }
 }

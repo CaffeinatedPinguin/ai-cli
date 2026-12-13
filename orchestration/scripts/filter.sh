@@ -5,20 +5,25 @@ set -uo pipefail
 . "$(dirname "$0")/_common.sh" "$1"
 TASK=$2; REPO=$3; WT=$ROOT/_wt/$REPO-$TASK
 # A cancelled or unfinished round has no WIP snapshot to filter.
-latest_round_state=$(printf '%s\n' "$RUNS/$TASK".r*.state | sort -V | tail -1)
-if [ -f "$latest_round_state" ]; then
-  read -r phase code _ owner < "$latest_round_state" || { echo "FILTER: fail: unreadable-round-state"; exit 1; }
-  if [ "$owner" = "$PROJECT" ]; then
-    case "$phase:$code" in
-      running:*) echo "FILTER: fail: round-unfinished"; exit 1;;
-      done:124) echo "FILTER: fail: round-timeout"; exit 1;;
-      done:130) echo "FILTER: fail: round-cancelled"; exit 1;;
-    esac
-  fi
-fi
+latest=0
+for file in "$RUNS/$TASK".r*.state; do
+  suffix=${file#"$RUNS/$TASK.r"}
+  [[ $suffix =~ ^([1-9][0-9]*)\.state$ ]] || continue
+  if (( BASH_REMATCH[1] > latest )); then latest=${BASH_REMATCH[1]}; fi
+done
+read -r phase code _ owner < "$RUNS/$TASK.r$latest.state" || { echo "FILTER: fail: unreadable-round-state"; exit 1; }
+[ "$owner" = "$PROJECT" ] || { echo "FILTER: fail: wrong-project"; exit 1; }
+case "$phase:$code" in
+  done:0) ;;
+  done:124) echo "FILTER: fail: round-timeout"; exit 1;;
+  done:130) echo "FILTER: fail: round-cancelled"; exit 1;;
+  done:*) echo "FILTER: fail: round-failed-$code"; exit 1;;
+  *) echo "FILTER: fail: round-unfinished"; exit 1;;
+esac
 cd "$WT" || exit 2
 BASE=$(cat .task/base) || { echo "FILTER: fail: missing-base"; exit 1; }
 FAIL=()
+status=$(git status --porcelain --untracked-files=all) && [ -z "$status" ] || { echo "FILTER: fail: dirty-worktree"; exit 1; }
 git diff --quiet "$BASE" HEAD --; DIFF_RC=$?
 [ "$DIFF_RC" -le 1 ] || { echo "FILTER: fail: git-diff-error"; exit 1; }
 [ -f .task/spec.md ] && [ -f .task/spec.sha ] || { echo "FILTER: fail: missing-spec"; exit 1; }
@@ -41,27 +46,29 @@ if [ "$(sha256sum .task/spec.md | cut -d' ' -f1)" = "$(cat .task/spec.sha)" ]; t
 else echo "== spec sha: CHANGED"; FAIL+=(spec-changed); fi
 [ ${#ALLOW[@]} = 0 ] && { echo "== WARNING: no allowlist parsed from spec"; FAIL+=(no-allowlist); }
 
-echo "== files (A/M/D/R)"
-while IFS=$'\t' read -r st f rest; do
-  [ -n "${rest:-}" ] && f=$rest   # renames: check the new path
+echo "== files"
+paths=$(mktemp) || exit 1
+trap 'rm -f "$paths"' EXIT
+git diff --no-renames --name-only -z "$BASE" HEAD -- > "$paths" || { echo "FILTER: fail: git-diff-error"; exit 1; }
+while IFS= read -r -d '' f; do
   mark=""
   match "$f" "${ALLOW[@]}" || { mark=" <- NOT ALLOWED"; FAIL+=("not-allowed:$f"); }
   match "$f" "${DENY[@]}" && { mark=" <- FORBIDDEN"; FAIL+=("forbidden:$f"); }
   is_secret "$f" && { mark=" <- SECRET PATH"; FAIL+=("secret:$f"); }
-  echo "  $st $f$mark"
-done < <(git diff --name-status "$BASE"..HEAD)
+  printf '  %q%s\n' "$f" "$mark"
+done < "$paths"
 
 echo "== flags"
 git diff "$BASE"..HEAD -U0 | grep '^[+-]' | grep -v '^+++\|^---' \
   | grep -nE 'skip|xfail|\.only\(|type: ?ignore|noqa|assert|[Tt]imeout|no_log: false|remove_volumes: true|--volumes|rm -rf' \
   | cut -c1-160 | head -40
-if git diff "$BASE"..HEAD | grep -qE '^\+.*(AGE-SECRET-KEY|BEGIN [A-Z ]*PRIVATE KEY)'; then
+if git diff "$BASE"..HEAD | grep -E '^\+.*(AGE-SECRET-KEY|BEGIN [A-Z ]*PRIVATE KEY)' >/dev/null; then
   echo "  SECRET MATERIAL ADDED"; FAIL+=(secret-material)
 fi
 
 echo "== stat"; git diff --stat "$BASE"..HEAD | tail -3
 echo "== report"
-if [ -f .task/report.md ]; then head -20 .task/report.md; else echo "(missing)"; FAIL+=(no-report); fi
+if [ -f .task/report.md ] && [ -s .task/report.md ] && [ ! -L .task/report.md ] && grep -q '[^[:space:]]' .task/report.md; then head -20 .task/report.md; else echo "(missing)"; FAIL+=(no-report); fi
 
 echo "== tests"
 # .task/test.sh is the caching wrapper: when the worker's last full run was green on this exact tree,
