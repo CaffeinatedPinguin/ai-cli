@@ -124,7 +124,7 @@ inspection.
 
 - `round status` prints one JSON event per recorded round of the project, including
   `review_recorded` from `runs/log.jsonl`.
-- `round wait-any` waits for one round that can be finalized or is ready for review and finalizes it.
+- `round wait-any` waits for one round that can be finalized or is ready for review and finalizes it. A round that still needs finalizing is returned before a finalized round that only waits for a review record, so one unreviewed round cannot starve the others.
   The default timeout is 40 minutes; on expiry it returns `heartbeat`, and `idle` when no round is
   active.
 - `round kill-round` maps `--task`/`--round` or `--question` to the recorded job ID and runs the
