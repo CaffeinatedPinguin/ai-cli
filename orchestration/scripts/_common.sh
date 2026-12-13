@@ -82,3 +82,14 @@ remove_gate() {
   rm -f -- .task/gate.sh .task/test.sh .task/gate.env || exit 2
   rmdir .task || { echo "unexpected .task contents; inspect manually"; exit 2; }
 }
+
+# Ignore similarly named tasks such as foo.retry when looking up foo.
+latest_round() {
+  local TASK=$1 latest=0 file suffix
+  for file in "$RUNS/$TASK".r*.state "$RUNS/$TASK".r*.round.json; do
+    suffix=${file#"$RUNS/$TASK.r"}
+    [[ $suffix =~ ^([1-9][0-9]*)\.(state|round\.json)$ ]] || continue
+    if (( BASH_REMATCH[1] > latest )); then latest=${BASH_REMATCH[1]}; fi
+  done
+  printf '%s.r%d\n' "$TASK" "$latest"
+}

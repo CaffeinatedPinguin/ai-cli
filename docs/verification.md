@@ -33,3 +33,13 @@ version; they are not a CI guarantee.
   Git Bash and Linux both ran the integration fixture with an untracked file, an existing
   configuration directory, a conflict path containing a space and a simulated worker timeout.
 - The worker was a local fixture. No live model, provider outage or SSH disconnect was tested.
+
+### Round admission and review checks
+
+- The Linux fixture confirmed that a finished job frees capacity before finalization while
+  another round of the same task remains blocked. It checked explicit spec upgrades, invalid
+  versions, a pinned resume, pnpm store exclusion and fresh verification of a simulated failed state.
+- The fixture integrated the reviewed commit and then rejected a later commit on the same branch.
+  Separate worktree and gate dependency mutations produced distinct diagnostics.
+- The Windows Go test executable and the Git Bash integration fixture passed. The Linux container
+  ran the full worker fixture. No live VPS, provider or overloaded host was involved.

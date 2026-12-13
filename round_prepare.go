@@ -111,7 +111,11 @@ func nativePath(value string) string {
 	return filepath.Clean(value)
 }
 
-func (c roundConfig) latestSpec(task string) ([]byte, error) {
+func (c roundConfig) readSpec(r *nativeRound) ([]byte, error) {
+	task := r.Task
+	if r.SpecVersion > 0 {
+		return os.ReadFile(filepath.Join(c.specs, fmt.Sprintf("%s.v%d.md", task, r.SpecVersion)))
+	}
 	entries, err := os.ReadDir(c.specs)
 	if err != nil {
 		return nil, err
@@ -130,6 +134,7 @@ func (c roundConfig) latestSpec(task string) ([]byte, error) {
 	if name == "" {
 		return nil, fmt.Errorf("no versioned spec for %s", task)
 	}
+	r.SpecVersion = latest
 	return os.ReadFile(filepath.Join(c.specs, name))
 }
 
@@ -270,7 +275,7 @@ func (c roundConfig) prepare(r *nativeRound) error {
 	}
 	d := filepath.Join(r.Worktree, ".task")
 	if r.Number == 1 {
-		spec, err := c.latestSpec(r.Task)
+		spec, err := c.readSpec(r)
 		if err != nil {
 			return err
 		}
@@ -341,6 +346,26 @@ func (c roundConfig) prepare(r *nativeRound) error {
 			return errors.New("previous round has no confirmed session; inspect its result or launch a new task")
 		}
 		r.Session = outcome.Session
+		if r.SpecVersion == 0 {
+			r.SpecVersion = prev.SpecVersion
+		}
+		if r.SpecVersion < prev.SpecVersion {
+			return errors.New("spec version cannot go backwards")
+		}
+		if r.SpecVersion == prev.SpecVersion {
+			r.SpecSHA = prev.SpecSHA
+		} else {
+			updated, err := c.readSpec(r)
+			if err != nil {
+				return err
+			}
+			if err := lintRoundSpec(updated); err != nil {
+				return err
+			}
+			if err := atomicWrite(filepath.Join(d, "spec.md"), updated); err != nil {
+				return err
+			}
+		}
 	}
 	agents := filepath.Join(r.Worktree, ".opencode", "agents")
 	if err := os.MkdirAll(agents, 0700); err != nil {
@@ -386,10 +411,17 @@ func (c roundConfig) prepare(r *nativeRound) error {
 		return err
 	}
 	checksum := fmt.Sprintf("%x", sha256.Sum256(spec))
+	if r.SpecSHA != "" && checksum != r.SpecSHA {
+		return errors.New("local spec differs from previous round; restore it or select a newer --spec-version")
+	}
+	r.SpecSHA = checksum
 	if err := atomicWrite(filepath.Join(d, "spec.sha"), []byte(checksum+"\n")); err != nil {
 		return err
 	}
 	prompt := fmt.Sprintf("Przeczytaj .task/spec.md i opcjonalny .task/context.md. Wykonaj zadanie. Iteruj na timeout %d bash .task/test.sh fast. Pełną bramkę wykonaj na końcu, najwyżej dwa razy. Uzupełnij .task/report.md.", c.testTimeout)
+	if r.SpecVersion > 0 {
+		prompt += fmt.Sprintf(" Obowiązuje spec v%d, sprawdź ponownie zakres i kryteria.", r.SpecVersion)
+	}
 	if _, err := os.Stat(filepath.Join(d, localFeedback)); err == nil {
 		prompt += " Najpierw przeczytaj .task/" + localFeedback + " i popraw zgłoszone problemy."
 	}
@@ -428,7 +460,7 @@ func ensureRoundExclude(worktree string) error {
 		return err
 	}
 	newContent := string(old)
-	for _, line := range []string{".task/", ".opencode/"} {
+	for _, line := range []string{".task/", ".opencode/", ".pnpm-store/"} {
 		if !strings.Contains("\n"+strings.ReplaceAll(newContent, "\r\n", "\n")+"\n", "\n"+line+"\n") {
 			newContent = strings.TrimRight(newContent, "\r\n") + "\n" + line + "\n"
 		}

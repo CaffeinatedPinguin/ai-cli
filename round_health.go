@@ -8,7 +8,7 @@ import (
 )
 
 // Avoid opening old transcripts, requests and outcomes during the polling loop.
-func (c roundConfig) pendingRounds() ([]nativeRound, map[string]bool, error) {
+func (c roundConfig) pendingRounds() ([]nativeRound, map[string]string, error) {
 	list, err := c.rounds()
 	if err != nil {
 		return nil, nil, err
@@ -19,7 +19,7 @@ func (c roundConfig) pendingRounds() ([]nativeRound, map[string]bool, error) {
 	}
 	pending := list[:0]
 	for _, r := range list {
-		if r.Explorer || reviewed[r.stem()] {
+		if _, ok := reviewed[r.stem()]; r.Explorer || ok {
 			fields, err := roundStateFields(filepath.Join(c.runs, r.stem()+".state"))
 			if err == nil && fields[0] == "done" && fields[3] == c.project {
 				continue

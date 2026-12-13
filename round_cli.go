@@ -28,6 +28,9 @@ type roundConfig struct {
 }
 
 type nativeRound struct {
+	SpecVersion  int    `json:",omitempty"`
+	SpecSHA      string `json:",omitempty"`
+	Head         string `json:",omitempty"`
 	ExplorerHead string `json:",omitempty"`
 	Explorer     bool   `json:",omitempty"`
 	Project      string
@@ -70,7 +73,7 @@ func roundCommand(args []string) error {
 	tools := f.String("tools", os.Getenv("CHAOS_TOOLS"), "ai/orchestration directory (CHAOS_TOOLS)")
 	state := f.String("state", os.Getenv("CHAOS_STATE"), "override job state directory (CHAOS_STATE)")
 	var task, question, repo, model, oc string
-	var number int
+	var number, specVersion int
 	var timeout time.Duration
 	switch command {
 	case "launch", "explore":
@@ -82,6 +85,7 @@ func roundCommand(args []string) error {
 		} else {
 			f.StringVar(&task, "task", "", "task ID")
 			f.IntVar(&number, "round", 1, "round number")
+			f.IntVar(&specVersion, "spec-version", 0, "use a specific version of the task spec")
 		}
 	case "kill-round":
 		f.StringVar(&task, "task", "", "task ID")
@@ -108,8 +112,8 @@ func roundCommand(args []string) error {
 			return errors.New("requires one question ID without --task or --round")
 		}
 		task, number = question, 1
-	} else if (command == "launch" || command == "kill-round") && (!roundName.MatchString(task) || number < 1) {
-		return errors.New("requires a task ID and positive round number")
+	} else if (command == "launch" || command == "kill-round") && (!roundName.MatchString(task) || number < 1 || specVersion < 0) {
+		return errors.New("requires a task ID, positive round number and nonnegative spec version")
 	}
 	c, err := loadRoundConfig(*project, *data, *tools, *state, command == "launch" || command == "explore")
 	if err != nil {
@@ -130,7 +134,7 @@ func roundCommand(args []string) error {
 		if strings.ContainsAny(oc, "/\\") {
 			oc = nativePath(oc)
 		}
-		r, err := c.launch(task, number, repo, oc, model, command == "explore")
+		r, err := c.launch(task, number, repo, oc, model, command == "explore", specVersion)
 		if err != nil {
 			return err
 		}
@@ -237,7 +241,7 @@ func roundLock(dir string) (func(), error) {
 	return nil, fmt.Errorf("lock busy: %s; if its owner exited, inspect before moving it", dir)
 }
 
-func (c roundConfig) launch(task string, number int, repo, oc, model string, explorer bool) (nativeRound, error) {
+func (c roundConfig) launch(task string, number int, repo, oc, model string, explorer bool, specVersion int) (nativeRound, error) {
 	stem := (nativeRound{Task: task, Number: number, Explorer: explorer}).stem()
 	agent, title, key := "worker", fmt.Sprintf("%s-r%d", task, number), fmt.Sprintf("%s/%s/r%d", c.project, task, number)
 	if explorer {
@@ -266,7 +270,7 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 	fresh := errors.Is(err, os.ErrNotExist)
 	switch {
 	case err == nil:
-		if r.Explorer != explorer || r.Project != c.project || r.Repo != repo || r.OpenCode != oc || r.Model != model || r.StateDir != c.state {
+		if (specVersion != 0 && specVersion != r.SpecVersion) || r.Explorer != explorer || r.Project != c.project || r.Repo != repo || r.OpenCode != oc || r.Model != model || r.StateDir != c.state {
 			return r, errors.New("round already reserved with different settings")
 		}
 		if r.ID != "" {
@@ -313,8 +317,10 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 				return r, fmt.Errorf("round state already occupied: %s", name)
 			}
 			if owned && parts[0] != "done" {
-				// Count legacy work conservatively. Native jobs already past their
-				// execution limit still need finalization before admitting more work.
+				// A confirmed exit frees capacity, but the same task still needs finalization.
+				if parts[0] == "running" && c.workerExited(strings.TrimSuffix(name, ".state")) {
+					continue
+				}
 				running++
 			}
 		}
@@ -325,6 +331,7 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 			Worktree: filepath.Join(c.root, "_wt", repo+"-"+task), StateDir: c.state,
 			OpenCode: oc, Model: model, Timeout: c.roundTimeout, Created: time.Now()}
 		r.Explorer = explorer
+		r.SpecVersion = specVersion
 		if err := c.writeState(r, fmt.Sprintf("starting %d %d %s", os.Getpid(), r.Created.Unix(), r.Project)); err != nil {
 			return r, err
 		}
@@ -393,6 +400,19 @@ func (c roundConfig) launch(task string, number int, repo, oc, model string, exp
 		return r, err
 	}
 	return r, c.writeRound(r)
+}
+
+func (c roundConfig) workerExited(stem string) bool {
+	r, err := c.readRound(stem)
+	if err != nil || r.Project != c.project || r.ID == "" {
+		return false
+	}
+	b, err := readStateFile(filepath.Join(r.StateDir, r.ID, "result.json"))
+	if err != nil {
+		return false
+	}
+	o, err := decodeResult(b, r.ID)
+	return err == nil && (o.State == "completed" || o.State == "failed" || o.State == "cancelled")
 }
 
 func roundStateFields(file string) ([]string, error) {
@@ -482,24 +502,25 @@ func (c roundConfig) observe(r nativeRound) (roundEvent, result, bool, error) {
 	return e, o, false, nil
 }
 
-func (c roundConfig) reviewed() (map[string]bool, error) {
+func (c roundConfig) reviewed() (map[string]string, error) {
 	data, err := os.ReadFile(filepath.Join(c.runs, "log.jsonl"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	ret := map[string]bool{}
+	ret := map[string]string{}
 	for i, line := range strings.Split(string(data), "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
 		var row struct {
-			Task  string
-			Round int
+			Task         string
+			Round        int
+			ApprovedHead string `json:"approved_head"`
 		}
 		if json.Unmarshal([]byte(line), &row) != nil || row.Task == "" || row.Round < 1 {
 			return nil, fmt.Errorf("invalid log.jsonl record on line %d", i+1)
 		}
-		ret[roundStem(row.Task, row.Round)] = true
+		ret[roundStem(row.Task, row.Round)] = row.ApprovedHead
 	}
 	return ret, nil
 }
@@ -519,7 +540,7 @@ func (c roundConfig) roundStatus() ([]roundEvent, error) {
 		if err != nil {
 			return nil, err
 		}
-		e.ReviewRecorded = review[r.stem()]
+		_, e.ReviewRecorded = review[r.stem()]
 		events = append(events, e)
 	}
 	return events, nil
@@ -529,7 +550,7 @@ func (c roundConfig) waitAny(timeout time.Duration) (roundEvent, error) {
 	start := time.Now()
 	deadline := start.Add(timeout)
 	var list []nativeRound
-	var review map[string]bool
+	var review map[string]string
 	var refresh time.Time
 	for {
 		refreshed := !time.Now().Before(refresh)
@@ -561,7 +582,8 @@ func (c roundConfig) waitAny(timeout time.Duration) (roundEvent, error) {
 				v := e
 				attention = &v
 			default:
-				if terminal && (e.State == "finalize" || (!r.Explorer && !review[r.stem()])) {
+				_, recorded := review[r.stem()]
+				if terminal && (e.State == "finalize" || (!r.Explorer && !recorded)) {
 					ready = append(ready, candidate{r, e, o})
 				}
 			}
@@ -658,17 +680,12 @@ func (c roundConfig) finalize(r nativeRound, o result) error {
 		if err != nil {
 			return err
 		}
-		if strings.Contains("\n"+message+"\n", "\nChaos-Job: "+r.ID+"\n") {
-			dirty, err := gitOutput(r.Worktree, "status", "--porcelain")
-			if err != nil {
+		if !strings.Contains("\n"+message+"\n", "\nChaos-Job: "+r.ID+"\n") {
+			if _, err := gitOutput(r.Worktree, "add", "-A", "--", ".", ":(exclude,glob)**/.pnpm-store/**"); err != nil {
 				return err
 			}
-			if dirty != "" {
-				return errors.New("worktree changed after WIP commit; inspect before recovery")
-			}
-		} else {
-			if _, err := gitOutput(r.Worktree, "add", "-A"); err != nil {
-				return err
+			if _, err := gitOutput(r.Worktree, "diff", "--cached", "--quiet", "--", ":(glob)**/.pnpm-store/**"); err != nil {
+				return errors.New("inspect staged .pnpm-store files before finalizing")
 			}
 			staged, err := gitOutput(r.Worktree, "diff", "--cached", "--name-only")
 			if err != nil {
@@ -680,8 +697,30 @@ func (c roundConfig) finalize(r nativeRound, o result) error {
 				}
 			}
 		}
+		r.Head, err = cleanHead(r.Worktree)
+		if err != nil {
+			return err
+		}
+		if err := c.writeRound(r); err != nil {
+			return err
+		}
 	}
 	return c.writeState(r, fmt.Sprintf("done %d %d %s", o.ExitCode, max(0, int(o.FinishedAt.Sub(r.Created).Seconds())), c.project))
+}
+
+func cleanHead(dir string) (string, error) {
+	head, err := gitOutput(dir, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	dirty, err := gitOutput(dir, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return "", err
+	}
+	if dirty != "" {
+		return "", errors.New("worktree changed after WIP commit; inspect before recovery")
+	}
+	return head, nil
 }
 
 func gitOutput(dir string, args ...string) (string, error) {
