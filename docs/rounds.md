@@ -40,7 +40,7 @@ specs and the orchestration tooling (`--tools` or `CHAOS_TOOLS`, default `<data>
 └── <repo>/
 
 <ai-cli checkout>/
-├── agents/opencode/        # worker and explorer profiles
+├── agents/opencode/        # worker addition and explorer profile
 ├── orchestration/          # CHAOS_TOOLS: scripts and templates
 └── skills/opencode-delegate/
 
@@ -90,8 +90,19 @@ through `start --format id`. It prints one JSON round event.
   `.git/info/exclude` if needed.
 
 Required tooling: `specs/<project>/common/test-<repo>.sh` or `common/test.sh`,
-`specs/<project>/common/worker.md` or `<tools>/../agents/opencode/worker.md`, and
-`<tools>/scripts/gate-run.sh`.
+`<ROOT>/ai/agents/opencode/worker.md`, `<ROOT>/ai-cli/agents/opencode/worker-extra.md`,
+and `<tools>/scripts/gate-run.sh`. The worker profile and ai-cli addition must be
+present beside the target repository. The addition can be empty; its text is
+appended after the shared profile without changing its permissions. Both files
+are read again for each round, including resumed worktrees. Project-specific
+worker profiles are not used.
+
+`ROOT` identifies the directory containing the target repository and its `ai`
+and `ai-cli` siblings. `ORCH_DATA` (or `--data`) is a separate working-data
+directory, for example `ai-data/`, containing specs, runs and state; it need
+not be inside `ROOT`. Profile paths are resolved from `ROOT`, not from the
+data directory or the shell's current directory. Configure `ROOT` explicitly
+in `project.env` when the default derived from the tools checkout is wrong.
 
 ## round explore
 

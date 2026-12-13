@@ -18,6 +18,10 @@ cd "$INT" || exit 2
 chaos_acquire_lock "$RUNS/.locks/integration" || exit 3
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "integration worktree not clean"; exit 2; }
 ensure_exclude "$INT"
+W=$ROOT/ai/agents/opencode/worker.md
+EXTRA=$ROOT/ai-cli/agents/opencode/worker-extra.md
+[ -f "$W" ] || { echo "missing shared worker profile $W" >&2; exit 3; }
+[ -f "$EXTRA" ] || { echo "missing ai-cli worker addition $EXTRA" >&2; exit 3; }
 
 git merge --squash "task/$TASK" >/dev/null 2>&1; MERGE_RC=$?
 CONF=$(git diff --name-only --diff-filter=U)
@@ -28,9 +32,7 @@ if [ -n "$CONF" ]; then
     echo "SECRET CONFLICT: resolve it yourself"; exit 5
   fi
   mkdir -p .task .opencode/agents
-  W=$AI/agents/opencode/worker.md
-  [ -f "$W" ] || { echo "missing agent template $W"; exit 3; }
-  cp "$W" .opencode/agents/worker.md
+  { cat "$W" && printf '\n\n' && cat "$EXTRA"; } > .opencode/agents/worker.md || exit 3
   install_gate "$INT" "$REPO" "merge-$TASK"
   cp "$(latest_spec "$TASK")" ".task/spec-$TASK.md"
   {
