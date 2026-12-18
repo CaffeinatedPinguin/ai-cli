@@ -1,20 +1,20 @@
 name: build
 
 # Builds the Windows and Linux binaries on every pull request and on main, and
-# attaches them to a GitHub release for a v* tag. No code signing: the assets are
+# attaches them to a GitHub release for a vX.Y.Z tag. No code signing: the assets are
 # the raw binaries plus plain sha256 checksums.
 on:
   pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["v*.*.*"]
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   binaries:
@@ -64,11 +64,11 @@ jobs:
 
   release:
     name: GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: binaries
     permissions:
       contents: write   # the shared release workflow publishes the release
-    uses: CaffeinatedPinguin/templates/.github/workflows/release.yml@4b84d5eac81db42f462d0d63fd4201fccf178d93
+    uses: CaffeinatedPinguin/templates/.github/workflows/release.yml@main
     with:
       assets-artifact: chaos-binaries
       assets-glob: "chaos.exe chaos sha256sums.txt"
